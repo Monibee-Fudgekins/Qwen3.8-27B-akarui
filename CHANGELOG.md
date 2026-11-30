@@ -7,6 +7,15 @@ variation version.
 
 ## [Unreleased]
 
+- Kaggle auth now survives across workflow steps: `configure_kaggle_auth`
+  persists the resolved credentials to `$GITHUB_ENV` when running in
+  GitHub Actions, and `advance_cycle.py` configures auth in-process
+  (mirroring `trigger_kaggle.py` / `diagnose_kernel_push.py`). The
+  "Configure Kaggle CLI auth" step used to set the variables only in its
+  own process, so the later "Advance cycle" step ran the Kaggle CLI with
+  no credentials and failed with "Authentication required" (Check runs
+  #7/#8, 2026-11-25). The adapter also accepts a `username:key` token
+  (in addition to JSON and a bare API token).
 - torchvision ~=0.22.0 added (both requirements files): pairs with the
   pinned torch 2.7 (torchvision 0.22.0 requires torch==2.7.0). The
   base-mode eval kernel v7 failed at model load with

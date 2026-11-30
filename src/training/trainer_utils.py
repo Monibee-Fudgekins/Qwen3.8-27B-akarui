@@ -12,8 +12,29 @@ import random
 from pathlib import Path
 
 
+def _deep_merge(base: dict, override: dict) -> dict:
+    """Recursively merge ``override`` over ``base`` (override wins)."""
+    merged = dict(base)
+    for key, value in override.items():
+        if (
+            key in merged
+            and isinstance(merged[key], dict)
+            and isinstance(value, dict)
+        ):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
 def load_config(path: str | Path) -> dict:
-    """Load a YAML config file with :func:`yaml.safe_load`.
+    """Load a YAML config file, deep-merging its ``base`` file if declared.
+
+    Stage configs (``configs/sft.yaml``, ``configs/dpo.yaml``,
+    ``configs/grpo.yaml``) declare ``base: base.yaml`` and only override
+    stage-specific keys; the loader merges the stage file over the base
+    file so inherited keys (``dataset``, ``base_model``, ``runtime``,
+    ...) resolve. This matches :func:`scripts.prepare_training.load_config`.
 
     Raises :class:`FileNotFoundError` when the file does not exist and
     :class:`ValueError` when it does not parse into a mapping.
@@ -25,6 +46,13 @@ def load_config(path: str | Path) -> dict:
         config = yaml.safe_load(handle)
     if not isinstance(config, dict):
         raise ValueError(f"config file {path} did not parse into a mapping")
+    base_name = config.get("base")
+    if base_name:
+        base_path = path.parent / base_name
+        with base_path.open("r", encoding="utf-8") as handle:
+            base_config = yaml.safe_load(handle) or {}
+        config = _deep_merge(base_config, config)
+        config.pop("base", None)
     return config
 
 

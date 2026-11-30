@@ -54,6 +54,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from kaggle_auth import configure_kaggle_auth  # noqa: E402
 from trigger_kaggle import kernel_failure_message, kernel_status  # noqa: E402
 
 DEFAULT_STATE_PATH = "evaluation/akarui-cycle.json"
@@ -321,6 +322,15 @@ def main(argv: list[str] | None = None) -> int:
     state_path = state_arg if state_arg.is_absolute() else repo_root / state_arg
     action, state, reason = "failed", {}, REASON_INFRA
     try:
+        # Configure Kaggle auth in THIS process, before any CLI call.
+        # The workflow's separate "Configure Kaggle CLI auth" step sets
+        # the variables only in its own process; they do not survive
+        # into this step, so without this the kernel-status call fails
+        # with "Authentication required" (Check runs #7/#8, 2026-11-25).
+        # Mirrors trigger_kaggle.py / diagnose_kernel_push.py, which
+        # configure in-process and work.
+        auth = configure_kaggle_auth()
+        print(f"Kaggle auth configured via {auth['method']}")
         action, state, reason = advance(state_path, repo_root)
     except (RuntimeError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)

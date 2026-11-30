@@ -7,6 +7,9 @@ supported clients expect:
 * If ``KAGGLE_TOKEN`` parses as JSON with ``username``/``key`` fields, it is
   written to ``~/.kaggle/kaggle.json`` (mode 0600) and ``KAGGLE_USERNAME`` /
   ``KAGGLE_KEY`` are set in the process environment (legacy kaggle CLI).
+* If ``KAGGLE_TOKEN`` holds a ``username:key`` pair, it is split into
+  ``KAGGLE_USERNAME`` / ``KAGGLE_KEY`` (and also written to
+  ``~/.kaggle/kaggle.json``).
 * Otherwise a non-empty ``KAGGLE_TOKEN`` is treated as an API token and
   exposed as ``KAGGLE_API_TOKEN`` (kagglehub / current kaggle client).
 * If ``KAGGLE_USERNAME`` and ``KAGGLE_KEY`` are already set in the
@@ -14,6 +17,16 @@ supported clients expect:
 
 The credential value is never printed, logged, or returned. Functions
 return only a description of which mechanism was configured.
+
+Cross-step persistence: a credential configured in one GitHub Actions
+step does NOT survive into the next step — each step is a fresh process,
+so ``os.environ`` writes are lost. When ``GITHUB_ENV`` is set (i.e. the
+code is running inside a GitHub Actions step), the resolved credential
+variables are also appended to that file, so every later step in the job
+inherits them. Without this, a workflow that configures auth in one step
+and calls the Kaggle CLI in a later step fails with "Authentication
+required" even though the configure step passed. This was the cause of
+the Check Akarui Training failures of 2026-11-25 (runs #7/#8).
 
 No network calls are made at import time.
 """
@@ -45,12 +58,45 @@ def _write_kaggle_json(username: str, key: str) -> Path:
     return KAGGLE_JSON_PATH
 
 
+def _persist_to_github_env(pairs: dict[str, str]) -> None:
+    """Append credential variables to ``$GITHUB_ENV`` (GitHub Actions).
+
+    Each step in a workflow job is a fresh process, so ``os.environ``
+    writes made here are lost when this step ends. Writing the resolved
+    variables to the file named by ``GITHUB_ENV`` makes every later step
+    in the job inherit them. No-op when ``GITHUB_ENV`` is unset (local
+    runs, tests). Values are single-line credentials, so the plain
+    ``KEY=value`` form is safe; a value containing a newline would need
+    the heredoc form and is rejected rather than written half-broken.
+    """
+    path = os.environ.get("GITHUB_ENV")
+    if not path:
+        return
+    lines = []
+    for key, value in pairs.items():
+        if "\n" in value or "\r" in value:
+            raise RuntimeError(
+                f"Refusing to persist {key} to GITHUB_ENV: value contains "
+                "a newline."
+            )
+        lines.append(f"{key}={value}\n")
+    with open(path, "a") as f:
+        f.writelines(lines)
+
+
 def configure_kaggle_auth() -> dict:
     """Configure Kaggle authentication from the environment.
 
     Reads ``KAGGLE_TOKEN`` (the repository secret) and translates it into
     the form Kaggle clients expect. Falls back to legacy
     ``KAGGLE_USERNAME`` / ``KAGGLE_KEY`` when those are already set.
+
+    Besides setting the variables in this process, the resolved
+    credentials are persisted to ``$GITHUB_ENV`` when running in GitHub
+    Actions, so later steps in the same job (which run as fresh
+    processes) inherit them. ``~/.kaggle/kaggle.json`` is also written
+    whenever a username/key pair is resolved, so the file persists on
+    the runner for any step that reads it directly.
 
     Returns:
         A dict describing the mechanism configured, e.g.
@@ -69,15 +115,44 @@ def configure_kaggle_auth() -> dict:
                 parsed = json.loads(token)
             except json.JSONDecodeError:
                 parsed = None
-        if isinstance(parsed, dict) and parsed.get("username") and parsed.get("key"):
-            _write_kaggle_json(str(parsed["username"]), str(parsed["key"]))
-            os.environ["KAGGLE_USERNAME"] = str(parsed["username"])
-            os.environ["KAGGLE_KEY"] = str(parsed["key"])
-            return {"method": "kaggle_json", "path": str(KAGGLE_JSON_PATH)}
+            if isinstance(parsed, dict) and parsed.get("username") and parsed.get("key"):
+                username, key = str(parsed["username"]), str(parsed["key"])
+                _write_kaggle_json(username, key)
+                os.environ["KAGGLE_USERNAME"] = username
+                os.environ["KAGGLE_KEY"] = key
+                _persist_to_github_env(
+                    {"KAGGLE_USERNAME": username, "KAGGLE_KEY": key}
+                )
+                return {"method": "kaggle_json", "path": str(KAGGLE_JSON_PATH)}
+            # JSON-shaped but not a username/key pair: a bare token,
+            # never a "username:key" pair (JSON itself contains colons).
+            os.environ["KAGGLE_API_TOKEN"] = token
+            _persist_to_github_env({"KAGGLE_API_TOKEN": token})
+            return {"method": "api_token", "env_var": "KAGGLE_API_TOKEN"}
+        if ":" in token:
+            # "username:key" pair (the form kaggle_publisher.py also
+            # accepts). Split on the first colon; both parts must be
+            # non-empty, otherwise this is not a pair.
+            username, key = token.split(":", 1)
+            if username and key:
+                _write_kaggle_json(username, key)
+                os.environ["KAGGLE_USERNAME"] = username
+                os.environ["KAGGLE_KEY"] = key
+                _persist_to_github_env(
+                    {"KAGGLE_USERNAME": username, "KAGGLE_KEY": key}
+                )
+                return {"method": "username_key", "path": str(KAGGLE_JSON_PATH)}
         os.environ["KAGGLE_API_TOKEN"] = token
+        _persist_to_github_env({"KAGGLE_API_TOKEN": token})
         return {"method": "api_token", "env_var": "KAGGLE_API_TOKEN"}
 
     if os.environ.get("KAGGLE_USERNAME") and os.environ.get("KAGGLE_KEY"):
+        _persist_to_github_env(
+            {
+                "KAGGLE_USERNAME": os.environ["KAGGLE_USERNAME"],
+                "KAGGLE_KEY": os.environ["KAGGLE_KEY"],
+            }
+        )
         return {"method": "legacy_env", "env_vars": ["KAGGLE_USERNAME", "KAGGLE_KEY"]}
 
     raise RuntimeError(

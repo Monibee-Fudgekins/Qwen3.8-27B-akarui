@@ -169,6 +169,10 @@ def test_main_exits_one_on_failed_kernel(tmp_path: Path, monkeypatch):
         repo / "evaluation" / "akarui-cycle.json",
         _base_state(phase="eval"),
     )
+    monkeypatch.setattr(
+        advance_cycle, "configure_kaggle_auth",
+        lambda: {"method": "api_token"},
+    )
     monkeypatch.setattr(advance_cycle, "kernel_status", lambda kernel: "error")
     monkeypatch.setattr(
         advance_cycle, "kernel_failure_message", lambda kernel: "boom"
@@ -189,6 +193,10 @@ def test_main_writes_github_outputs(tmp_path: Path, monkeypatch):
     state_path = _write_state(
         repo / "evaluation" / "akarui-cycle.json",
         _base_state(phase="eval"),
+    )
+    monkeypatch.setattr(
+        advance_cycle, "configure_kaggle_auth",
+        lambda: {"method": "api_token"},
     )
     monkeypatch.setattr(advance_cycle, "kernel_status", lambda kernel: "complete")
     out_path = tmp_path / "github-output.txt"
@@ -213,6 +221,10 @@ def test_main_trigger_failure_is_push_failed_reason(tmp_path: Path, monkeypatch)
         repo / "evaluation" / "akarui-cycle.json",
         _base_state(phase="training"),
     )
+    monkeypatch.setattr(
+        advance_cycle, "configure_kaggle_auth",
+        lambda: {"method": "api_token"},
+    )
     monkeypatch.setattr(advance_cycle, "kernel_status", lambda kernel: "complete")
     monkeypatch.setattr(
         advance_cycle, "_trigger_eval",
@@ -233,6 +245,38 @@ def test_main_trigger_failure_is_push_failed_reason(tmp_path: Path, monkeypatch)
     assert outputs["reason"] == advance_cycle.REASON_PUSH_FAILED
     # State untouched: the next check retries the trigger.
     assert json.loads(state_path.read_text())["phase"] == "training"
+
+
+def test_main_no_credential_is_infra_failure(tmp_path: Path, monkeypatch):
+    """A missing Kaggle credential fails loudly as infra, not silently.
+
+    Regression test for Check runs #7/#8 (2026-11-25): the Advance step
+    ran with no usable credential and the CLI's "Authentication required"
+    output was the only signal. main() now configures auth in-process,
+    so a missing credential is a clear infra failure.
+    """
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    state_path = _write_state(
+        repo / "evaluation" / "akarui-cycle.json",
+        _base_state(phase="training"),
+    )
+    monkeypatch.delenv("KAGGLE_TOKEN", raising=False)
+    monkeypatch.delenv("KAGGLE_USERNAME", raising=False)
+    monkeypatch.delenv("KAGGLE_KEY", raising=False)
+    monkeypatch.delenv("KAGGLE_API_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_ENV", raising=False)
+    out_path = tmp_path / "github-output.txt"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out_path))
+    rc = advance_cycle.main([
+        "--state", str(state_path), "--repo-root", str(repo),
+    ])
+    assert rc == 1
+    outputs = dict(
+        line.split("=", 1) for line in out_path.read_text().splitlines()
+    )
+    assert outputs["action"] == "failed"
+    assert outputs["reason"] == advance_cycle.REASON_INFRA
 
 
 def test_save_and_load_state_round_trip(tmp_path: Path):

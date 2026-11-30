@@ -60,6 +60,45 @@ def test_load_config_plain_yaml():
     assert config["quantization"]["bnb_4bit_quant_type"] == "nf4"
 
 
+def test_trainer_utils_load_config_merges_base():
+    # Regression test for the Nov 25 Kaggle sft-training v1 failure:
+    # the SFT notebook loads configs/sft.yaml via trainer_utils.load_config
+    # and then reads config["dataset"]["train_file"]. trainer_utils used to
+    # do a plain yaml.safe_load with no base merge, so the config had no
+    # "dataset" key and the kernel died with KeyError: 'dataset' after
+    # 3m47s. The loader must deep-merge base.yaml like
+    # prepare_training.load_config does.
+    config = load_config(ROOT / "configs" / "sft.yaml")
+    assert config["stage"] == "sft"
+    assert config["dataset"]["train_file"] == "data/train.jsonl"
+    assert config["base_model"] == "Qwen/Qwen3.8-27B"
+    assert config["training"]["learning_rate"] == 0.0001
+    # The "base" key itself is consumed by the merge, not left in the config.
+    assert "base" not in config
+
+
+def test_trainer_utils_load_config_merges_base_dpo_and_grpo():
+    # The DPO notebook (06) has the same pattern as SFT (05).
+    dpo = load_config(ROOT / "configs" / "dpo.yaml")
+    assert dpo["dpo"]["beta"] == 0.1
+    assert dpo["dataset"]["train_file"] == "data/dpo.jsonl"
+    assert "base" not in dpo
+    grpo = load_config(ROOT / "configs" / "grpo.yaml")
+    assert grpo["grpo"]["enabled"] is False
+    assert grpo["dataset"]["train_file"] == "data/train.jsonl"
+    assert "base" not in grpo
+
+
+def test_trainer_utils_load_config_matches_prepare_training():
+    # The two loaders must agree on every stage config, so the notebook
+    # (trainer_utils) and train.py (prepare_training) see the same config.
+    import prepare_training
+
+    for name in ("sft.yaml", "dpo.yaml", "grpo.yaml", "base.yaml"):
+        path = ROOT / "configs" / name
+        assert load_config(path) == prepare_training.load_config(path)
+
+
 def test_effective_batch_size():
     assert compute_effective_batch_size(1, 4) == 4
     assert compute_effective_batch_size(1, 4, num_devices=4) == 16
