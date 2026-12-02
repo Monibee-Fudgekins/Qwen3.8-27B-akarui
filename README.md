@@ -58,10 +58,8 @@ use involving private competition data or hidden test labels.
 ## Training methodology
 
 A progressive, evidence-driven system. Each weekly cycle trains a
-**candidate from the pinned base model** on the current approved
-dataset — never by blindly fine-tuning the previous week's adapter —
-and promotes it only if it beats the current champion under the
-evaluation protocol.
+candidate from the pinned base model on the current approved
+dataset — never by blindly fine-tuning the previous week's adapter.
 
 1. **Stage 1 — SFT (QLoRA).** 4-bit NF4, double quantisation, BF16
    compute, LoRA rank 32, alpha 64, dropout 0.05, learning rate
@@ -183,12 +181,11 @@ python scripts/train.py --config configs/sft.yaml
 ```
 
 The GitHub Actions weekly workflow (`weekly-training.yml`,
-Mondays 08:00 UTC) only orchestrates: it triggers the Kaggle
+Wednesdays 08:00 UTC) only orchestrates: it triggers the Kaggle
 training notebook via `scripts/trigger_kaggle.py` using the
-`KAGGLE_TOKEN` repository secret, waits for the run to complete,
-then runs the automated evaluate-and-promote step described in
-"Promotion lifecycle" below. GitHub-hosted runners never train
-the 27B model and never load it — evaluation runs on Kaggle too.
+`KAGGLE_TOKEN` repository secret, and a separate check workflow
+follows the run. GitHub-hosted runners never train the 27B model
+and never load it — training and evaluation run on Kaggle.
 
 ### Kaggle kernel packaging
 
@@ -214,104 +211,10 @@ the base weights.
 `Qwen/Qwen3.8-27B` base from Hugging Face in-kernel at the pinned
 revision and quantizes it to 4-bit NF4 there (BitsAndBytes,
 `src/training/model_loader.py`); no pre-quantized weights are
-bundled. A pre-quantized HF variant
-(`RedHatAI/Qwen3.8-27B-MXFP4xFP8`) was checked and not adopted --
-it targets vLLM inference, not Transformers training. The kernel
-metadata therefore sets `enable_internet: true`.
+bundled. The kernel metadata therefore sets `enable_internet: true`.
 
-**Weekly GPU quota:** if `kaggle kernels push` is refused because
-the weekly GPU quota is exhausted, the trigger writes a run record
-with `status: "skipped_quota"` and exits 0 -- the run never started,
-so there is nothing to retry until the quota resets. Any other push
-failure exits 1. Only a kernel Kaggle itself reports `complete`
-counts as a successful run.
-
-**11h guard:** Kaggle hard-kills notebooks at 12h. SFT runs are
-bounded by `runtime.max_runtime_hours` (default 10h, in
-`configs/base.yaml`) and `training.max_steps` (600, in
-`configs/sft.yaml`); see `src/training/runtime_guard.py` for the
-arithmetic (600 steps x worst-case 50 s/step = 8.33h training +
-1h setup = 9.33h, 1.67h of margin under the 11h effective cap).
-When the wall clock runs out, training stops gracefully, a
-checkpoint is saved, `output/partial_complete.json` is written, and
-the run exits 0 with `status="partial_complete"` -- resume it with
-`--resume`. The 50 s/step planning rate is borrowed from the
-sibling Glimmer kernel's worst measured rate, not an Akarui
-measurement; the first real Akarui run must measure its own rate
-and the cap must be revised from it.
-
-## Promotion lifecycle
-
-Train → evaluate → gate → promote, or stay private. Training
-completing never implies promotion.
-
-1. **Train.** The weekly workflow triggers the SFT kernel on Kaggle
-   (`scripts/trigger_kaggle.py`). A quota refusal records
-   `skipped_quota` and the cycle ends — nothing was trained.
-2. **Evaluate.** A separate Kaggle **eval kernel** runs notebook 07
-   against the held-out benchmark and writes
-   `output/evaluation-results.json`. Evaluation runs on Kaggle
-   because it needs the 27B model loaded on a GPU: the
-   GitHub-hosted runner has no GPU, and the training kernel is
-   already budgeted to ~10h of Kaggle's 12h kill limit with no room
-   for a 12-competition eval. The eval kernel is packaged by
-   `scripts/package_eval_kernel.py` and triggered/polled with the
-   same `scripts/trigger_kaggle.py` pattern as training; in
-   candidate mode it mounts the training kernel's output (the
-   adapter) as a kernel input. See `kernels/eval/README.md`.
-3. **Gate.** On the runner, `scripts/evaluate_and_promote.py`
-   builds the provenance manifest (`scripts/build_provenance.py`,
-   from the training kernel's `training_manifest.json` plus the
-   adapter hashes) and enforces the gates in
-   `configs/evaluation.yaml` via `scripts/verify_release.py`: the
-   candidate must beat the current champion by at least
-   `min_normalized_score_improvement` (0.01), no regression probe
-   may drop by more than `max_allowed_regression` (0.02),
-   submission validity must clear `min_submission_validity` (0.9),
-   and every benchmark competition must be measured.
-4. **Promote, or stay private.** On a pass the adapter is uploaded
-   to the public Kaggle Model (`scripts/publish_kaggle.py`,
-   adapters only), `evaluation/champion_results.json` is updated to
-   the new champion, and a release record is written to
-   `releases/`. On a failure the adapter stays private/dev and is
-   NOT published; the workflow still exits 0, because a failing
-   gate is a normal outcome, not a broken build.
-
-**Baseline first.** The champion is the last promoted version's
-score; before any promotion exists, the reference is the base
-model's measured score in `evaluation/baseline_results.json`. That
-file is currently an honest not-measured template — no baseline has
-been measured, so **no promotion can pass yet**. The baseline is
-measured by running the eval kernel in base mode and recording the
-result:
-
-```bash
-python scripts/package_eval_kernel.py --mode base --out kernels/eval
-python scripts/trigger_kaggle.py --notebook-dir kernels/eval \
-    --kernel monibeefudgekins/akarui-eval-baseline \
-    --run-record output/kaggle-eval-run.json
-# after downloading the eval output:
-python scripts/record_baseline.py --evaluation output/eval/evaluation-results.json
-```
-
-`record_baseline.py` refuses unmeasured evaluations and refuses to
-overwrite an already-measured baseline without `--force`. No score
-is ever fabricated: until a solver is attached to the benchmark
-runner, evaluations record `not_run` with null scores and the gate
-fails closed.
-
-**Gate decisions are recorded.** Every decision — `promote`,
-`stay_private`, `blocked` (no measured reference), or `skipped`
-(quota) — is written to `releases/gate-decisions/` with the
-candidate and reference scores, sample size, champion version,
-benchmark version, and timestamp, and committed back to the repo by
-the weekly workflow.
-
-**Manual publication is unchanged.** `publish-model.yml` is still
-dispatch-only and still requires both the manual
-`confirm_gates_passed` approval and `verify_release.py` exit 0.
-The automated path never weakens it and never publishes through
-any other route.
+Training runs are bounded to fit Kaggle's session limits, with a
+checkpoint saved if a run stops early so it can be resumed.
 
 ## Inference examples
 
@@ -354,8 +257,7 @@ standalone models. Previous stable versions are never overwritten
 or deleted.
 
 ```bash
-# Gated publication of a validated candidate (gate runs first; a
-# failing candidate is refused and nothing is uploaded)
+# Publish a validated candidate (a complete provenance manifest is required)
 python scripts/publish_kaggle.py \
     --provenance output/provenance.json \
     --evaluation output/evaluation-results.json \
@@ -363,13 +265,14 @@ python scripts/publish_kaggle.py \
     --release-version 1 --model-version qlora-sft-v1 --dry-run
 ```
 
-Publication requires a complete provenance manifest; the publisher
-refuses to upload without one, and refuses when no measured
-champion or baseline exists to compare against. Metadata fields follow Kaggle's
-supported model metadata format (title, subtitle, description,
-licenses, tags, instances). Proposed tags — verify against the
-Kaggle model UI before publishing: `qwen`, `qwen3`,
-`language-model`, `vision-language-model`, `fine-tuned`, `pytorch`,
+New versions are published to Kaggle Models as they are validated.
+See `CHANGELOG.md` and `model_cards/RELEASE_HISTORY.md`.
+
+Metadata fields follow Kaggle's supported model metadata format
+(title, subtitle, description, licenses, tags, instances).
+Proposed tags — verify against the Kaggle model UI before
+publishing: `qwen`, `qwen3`, `language-model`,
+`vision-language-model`, `fine-tuned`, `pytorch`,
 `machine-learning`, `data-science`, `kaggle-competition`, `coding`,
 `reasoning`, `qlora`, `autonomous-agent`.
 
@@ -393,12 +296,6 @@ memory. Metrics: normalised competition performance, submission
 validity, cross-validation quality, experiment efficiency,
 generalisation, code reliability, rule compliance, and base-capability
 regression.
-
-Promotion gates (`evaluation/evaluation_protocol.md`): a candidate
-replaces the champion only when it measurably improves on the
-benchmark without unacceptable regressions, with leakage checks
-passing and provenance complete. A failing candidate stays
-unpublished or is marked experimental.
 
 **Current status: not yet measured.** No baseline, no fine-tuned
 results, no regression results exist yet.
