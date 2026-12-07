@@ -771,3 +771,41 @@ def test_eval_package_refuses_notebook_without_install_cell(tmp_path: Path):
     notebook_path.write_text(json.dumps(notebook, indent=1) + "\n")
     with pytest.raises(ValueError, match="dependency-install"):
         package_eval_kernel.build_kernel(repo, tmp_path / "eval", "base")
+
+
+# --- Kaggle requirements pins resolve -------------------------------------
+# sft-training v2 (2026-12-03) died 27s in at the In[4] install cell:
+# pip ResolutionImpossible on requirements-kaggle.txt lines 10/11
+# (peft 0.21.3, trl 1.18.2) because trl 1.18.2 requires
+# accelerate>=1.11.0 while the file pinned accelerate~=1.10.0
+# (==1.10.*, so 1.11 is excluded). Reproduced locally with
+# `pip install --dry-run -r requirements-kaggle.txt`, fixed by
+# bumping accelerate to ~=1.11.0. These tests pin the floor so a
+# revert (or a future trl bump raising it again) fails here, in CI,
+# instead of burning a Kaggle run.
+
+def _pinned_version(filename: str, package: str) -> tuple[int, ...]:
+    for line in (ROOT / filename).read_text().splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line.startswith(package + "~=") or line.startswith(package + "=="):
+            version = line.split("=", 1)[1].lstrip("=~").strip()
+            return tuple(int(part) for part in version.split("."))
+    raise AssertionError(f"{package} not pinned in {filename}")
+
+
+def test_accelerate_pin_meets_trl_floor():
+    # trl 1.18.2 declares accelerate>=1.11.0 (PyPI metadata);
+    # ~=1.10.0 caps accelerate at 1.10.*, which pip cannot satisfy.
+    for filename in ("requirements-kaggle.txt", "requirements.txt"):
+        assert _pinned_version(filename, "accelerate") >= (1, 11, 0), filename
+
+
+def test_kaggle_and_main_requirements_agree_on_core_stack():
+    # The two files must stay in lockstep on the training stack or the
+    # kernel runs something CI never saw. (requirements.txt adds only
+    # six + pytest.)
+    for package in ("torch", "torchvision", "transformers", "peft",
+                    "trl", "accelerate", "bitsandbytes", "datasets"):
+        kaggle = _pinned_version("requirements-kaggle.txt", package)
+        main = _pinned_version("requirements.txt", package)
+        assert kaggle == main, f"{package}: kaggle {kaggle} != main {main}"

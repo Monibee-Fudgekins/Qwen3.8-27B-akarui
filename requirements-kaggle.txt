@@ -9,7 +9,7 @@ torchvision~=0.29.2  # pairs with torch 2.7; qwen3_5 modeling needs torchvision:
 transformers~=5.2.0  # first release supporting model_type qwen3_5; 4.57 cannot load Qwen/Qwen3.8-27B (eval kernel v6 failed with KeyError 'qwen3_5')
 peft~=0.21.3
 trl~=1.18.2
-accelerate~=1.10.0
+accelerate~=1.11.0  # >=1.11.0 required by trl 1.18.2 (was ~=1.10.0; pip ResolutionImpossible, sft-training v2 Dec 3)
 bitsandbytes~=0.50.2
 datasets~=5.2.0
 safetensors~=0.8.0
