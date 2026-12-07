@@ -783,6 +783,12 @@ def test_eval_package_refuses_notebook_without_install_cell(tmp_path: Path):
 # bumping accelerate to ~=1.11.0. These tests pin the floor so a
 # revert (or a future trl bump raising it again) fails here, in CI,
 # instead of burning a Kaggle run.
+#
+# Follow-up 2026-12-07: Dependabot bumped trl to 1.19.0 the same day,
+# which raised the floor to accelerate>=1.12.0 (PyPI requires_dist),
+# and accelerate to ~=1.16.0. The floor below tracks trl's CURRENT
+# requirement — update it (and the comments in both requirements
+# files) whenever trl is bumped.
 
 def _pinned_version(filename: str, package: str) -> tuple[int, ...]:
     for line in (ROOT / filename).read_text().splitlines():
@@ -794,10 +800,11 @@ def _pinned_version(filename: str, package: str) -> tuple[int, ...]:
 
 
 def test_accelerate_pin_meets_trl_floor():
-    # trl 1.18.2 declares accelerate>=1.11.0 (PyPI metadata);
-    # ~=1.10.0 caps accelerate at 1.10.*, which pip cannot satisfy.
+    # trl 1.19.0 declares accelerate>=1.12.0 (PyPI requires_dist,
+    # verified 2026-12-07); ~=1.10.0 caps accelerate at 1.10.*, which
+    # pip cannot satisfy, and ~=1.11.0 no longer meets trl 1.19.0.
     for filename in ("requirements-kaggle.txt", "requirements.txt"):
-        assert _pinned_version(filename, "accelerate") >= (1, 11, 0), filename
+        assert _pinned_version(filename, "accelerate") >= (1, 12, 0), filename
 
 
 def test_kaggle_and_main_requirements_agree_on_core_stack():
