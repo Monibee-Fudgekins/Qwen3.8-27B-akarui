@@ -45,11 +45,9 @@ bundled, attached, or fetched from anywhere else.
   without it the download fails. No dataset or model attachment is
   needed for the base weights.
 
-This follows the sibling Glimmer kernel's pattern
-(`monibeefudgekins/fine-tune-muse-glimmer-30b-for-stock-trading`,
-`scripts/prepare_kernel.py` in `glimmer-stock-trader`): the kernel
+This follows the sibling stock-trading kernel's pattern: the kernel
 loads its base from Hugging Face in-kernel at run time; the only
-difference is that Glimmer attaches its training data as a Kaggle
+difference is that the sibling attaches its training data as a Kaggle
 dataset while Akarui ships `data/train.jsonl` inside the kernel
 directory (small enough to bundle; the dataset is versioned in the
 repo, not in a separate Kaggle dataset).
