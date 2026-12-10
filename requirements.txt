@@ -12,6 +12,7 @@
 
 torch~=2.15.0
 torchvision~=0.29.2  # pairs with torch 2.7 (torchvision 0.22.0 requires torch==2.7.0); transformers 5.2's qwen3_5 modeling imports torchvision and needs its nms op registered — eval kernel v7 failed with "operator torchvision::nms does not exist" because torchvision was unpinned and mismatched the pinned torch
+torchaudio~=2.11.1  # MUST match torch 2.15.0 CUDA 13.2: the PyPI 2.11.1 wheel is the cu132 build; the Kaggle image ships a cu130 build, which dies on import with a CUDA-version mismatch (sft-training v4/v5, Dec 9, 2026). Re-check CUDA when bumping torch.
 transformers~=5.24.1
 peft~=0.21.3
 trl~=1.19.0
