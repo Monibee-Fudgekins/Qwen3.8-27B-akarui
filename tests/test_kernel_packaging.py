@@ -816,3 +816,41 @@ def test_kaggle_and_main_requirements_agree_on_core_stack():
         kaggle = _pinned_version("requirements-kaggle.txt", package)
         main = _pinned_version("requirements.txt", package)
         assert kaggle == main, f"{package}: kaggle {kaggle} != main {main}"
+
+
+# --- Notebook install-before-import ordering ------------------------------
+# sft-training v3 (2026-12-09) died importing trl with
+# "ImportError: cannot import name '_chunk_or_narrow_cat' from
+# 'torch._utils'". The pinned torch 2.15.0 HAS that symbol (added in
+# torch 2.12.0); the kernel failed because the notebook imported torch
+# (the Kaggle image's preinstalled, pre-2.12 torch) BEFORE pip
+# installed the pinned torch, so the old torch._utils stayed cached in
+# sys.modules. These tests pin the ordering: no code cell before the
+# AKARUI_KERNEL_INSTALL_REQUIREMENTS cell may import torch, in either
+# kernel notebook.
+
+
+def _cells_before_install(notebook_path: Path) -> list[str]:
+    notebook = json.loads(notebook_path.read_text())
+    sources = []
+    for cell in notebook["cells"]:
+        source = "".join(cell.get("source", []))
+        if "AKARUI_KERNEL_INSTALL_REQUIREMENTS" in source:
+            return sources
+        if cell.get("cell_type") == "code":
+            sources.append(source)
+    raise AssertionError(f"no install cell in {notebook_path}")
+
+
+def test_sft_notebook_installs_before_importing_torch():
+    for source in _cells_before_install(
+        ROOT / "notebooks" / "05_sft_training.ipynb"
+    ):
+        assert "import torch" not in source
+
+
+def test_eval_notebook_installs_before_importing_torch():
+    for source in _cells_before_install(
+        ROOT / "notebooks" / "07_evaluation.ipynb"
+    ):
+        assert "import torch" not in source

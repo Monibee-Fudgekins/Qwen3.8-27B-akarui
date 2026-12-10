@@ -11,6 +11,13 @@ guessed at.
 Usage (in the workflow, after a failed push step):
     python scripts/diagnose_kernel_push.py --notebook-dir kernels/eval
 
+In candidate mode the train kernel (kernels/sft) is the one that runs,
+and kernels/eval is never packaged, so its metadata is missing; this
+script then falls back to kernels/sft instead of exiting 1 having
+diagnosed nothing (Dec 9 run #14: the workflow passed kernels/eval
+and the step printed only "error: kernels/eval/kernel-metadata.json
+not found").
+
 It exits 1 after printing the diagnosis. If the re-attempted push
 succeeds, it prints the success response instead -- that means the
 earlier failure was transient and the kernel is now running on Kaggle.
@@ -53,6 +60,22 @@ def main(argv: list[str] | None = None) -> int:
 
     notebook_dir = Path(args.notebook_dir)
     meta_path = notebook_dir / "kernel-metadata.json"
+    if not meta_path.is_file():
+        # The workflow always passes kernels/eval, but in candidate mode
+        # only the train kernel (kernels/sft) is packaged -- the eval dir
+        # is never built, so its metadata is missing and this script used
+        # to exit 1 having diagnosed nothing (Dec 9 run #14). Fall back
+        # to the train kernel, which is the kernel that actually failed
+        # in candidate mode.
+        fallback_dir = Path("kernels/sft")
+        fallback_meta = fallback_dir / "kernel-metadata.json"
+        if fallback_dir != notebook_dir and fallback_meta.is_file():
+            print(
+                f"note: {meta_path} not found; falling back to "
+                f"{fallback_meta} (candidate-mode train kernel)"
+            )
+            notebook_dir = fallback_dir
+            meta_path = fallback_meta
     if meta_path.is_file():
         meta = json.loads(meta_path.read_text())
         print(f"kernel id: {meta.get('id')}")
