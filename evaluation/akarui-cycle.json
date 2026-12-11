@@ -4,6 +4,6 @@
   "phase": "training",
   "train_kernel": "monibeefudgekins/akarui-sft-training",
   "eval_kernel": "monibeefudgekins/akarui-eval-candidate",
-  "dispatched_at": "2026-12-11T19:20:05.520228+00:00",
-  "updated_at": "2026-12-11T19:20:05.520228+00:00"
+  "dispatched_at": "2026-12-11T20:02:49.482378+00:00",
+  "updated_at": "2026-12-11T20:02:49.482378+00:00"
 }
