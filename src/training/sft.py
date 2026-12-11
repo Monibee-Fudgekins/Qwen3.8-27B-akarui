@@ -149,6 +149,16 @@ def run_sft(
     dataset = Dataset.from_dict({"text": texts})
     logger.info("loaded %d training examples from %s", len(texts), train_file)
 
+    # transformers 5.x removed TrainingArguments.warmup_ratio; trl 1.19
+    # only accepts warmup_steps. Convert the configured ratio to steps
+    # over the resolved step cap (the LR schedule is computed over
+    # max_steps when set); uncapped runs get no warmup.
+    resolved_max_steps = int(max_steps) if max_steps is not None else -1
+    warmup_steps = (
+        int(round(float(training.get("warmup_ratio", 0.03)) * resolved_max_steps))
+        if resolved_max_steps > 0
+        else 0
+    )
     sft_config = SFTConfig(
         output_dir=str(output_dir),
         per_device_train_batch_size=int(
@@ -159,13 +169,13 @@ def run_sft(
         ),
         learning_rate=float(training.get("learning_rate", 1e-4)),
         lr_scheduler_type=str(training.get("lr_scheduler_type", "cosine")),
-        warmup_ratio=float(training.get("warmup_ratio", 0.03)),
+        warmup_steps=warmup_steps,
         num_train_epochs=float(training.get("num_train_epochs", 1)),
         # max_steps overrides num_train_epochs in TrainingArguments;
         # -1 means "no cap" (full epoch). The LR schedule is computed
         # over max_steps when it is set, so a capped run is a proper
         # short run, not a chopped epoch.
-        max_steps=int(max_steps) if max_steps is not None else -1,
+        max_steps=resolved_max_steps,
         max_length=int(training.get("max_seq_length", 4096)),
         bf16=bool(training.get("bf16", True)),
         gradient_checkpointing=bool(training.get("gradient_checkpointing", True)),

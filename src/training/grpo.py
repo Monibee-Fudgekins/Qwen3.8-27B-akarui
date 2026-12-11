@@ -158,6 +158,16 @@ def run_grpo(
     model.config.use_cache = False
     lora_config = get_lora_config(config_dict)
 
+    # transformers 5.x removed TrainingArguments.warmup_ratio; trl 1.19
+    # only accepts warmup_steps. Convert the configured ratio to steps
+    # over the resolved step cap (the LR schedule is computed over
+    # max_steps when set); uncapped runs get no warmup.
+    resolved_max_steps = int(max_steps) if max_steps is not None else -1
+    warmup_steps = (
+        int(round(float(grpo_cfg.get("warmup_ratio", 0.03)) * resolved_max_steps))
+        if resolved_max_steps > 0
+        else 0
+    )
     grpo_config = GRPOConfig(
         output_dir=str(output_dir),
         num_generations=num_generations,
@@ -167,13 +177,13 @@ def run_grpo(
         ),
         learning_rate=float(grpo_cfg.get("learning_rate", 1e-5)),
         lr_scheduler_type=str(grpo_cfg.get("lr_scheduler_type", "cosine")),
-        warmup_ratio=float(grpo_cfg.get("warmup_ratio", 0.03)),
+        warmup_steps=warmup_steps,
         num_train_epochs=float(grpo_cfg.get("num_train_epochs", 1)),
         # max_steps overrides num_train_epochs in TrainingArguments;
         # -1 means "no cap" (full epoch). The LR schedule is computed
         # over max_steps when it is set, so a capped run is a proper
         # short run, not a chopped epoch.
-        max_steps=int(max_steps) if max_steps is not None else -1,
+        max_steps=resolved_max_steps,
         max_completion_length=int(grpo_cfg.get("max_completion_length", 1024)),
         max_prompt_length=int(grpo_cfg.get("max_prompt_length", 2048)),
         bf16=bool(training.get("bf16", True)),
