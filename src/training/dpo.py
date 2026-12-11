@@ -151,6 +151,16 @@ def run_dpo(
     from datasets import Dataset
     from trl import DPOConfig, DPOTrainer
 
+    from .fused_head import force_fp32_fused_lm_head
+
+    # trl 1.19's fused LM head projects in bf16 and its backward uses
+    # torch.addmm(out_dtype=float32), which cuBLAS only implements on
+    # CUDA compute capability >= 8.0; Kaggle's T4 is 7.5, so the first
+    # backward dies (sft-training v7, Dec 11, 2026). Force the
+    # projection to fp32; the chunked kernel then takes its plain-fp32
+    # path. Same loss, slightly more precise logits.
+    force_fp32_fused_lm_head()
+
     seed = int(training.get("seed", 42))
     set_seed(seed)
     gpu_info = get_device_info()

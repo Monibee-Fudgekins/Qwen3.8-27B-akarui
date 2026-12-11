@@ -122,6 +122,16 @@ def run_grpo(
     from datasets import Dataset
     from trl import GRPOConfig, GRPOTrainer
 
+    from .fused_head import force_fp32_fused_lm_head
+
+    # trl 1.19's fused LM head projects in bf16 and its backward uses
+    # torch.addmm(out_dtype=float32), which cuBLAS only implements on
+    # CUDA compute capability >= 8.0; Kaggle's T4 is 7.5, so the first
+    # backward dies (sft-training v7, Dec 11, 2026). Force the
+    # projection to fp32; the chunked kernel then takes its plain-fp32
+    # path. Same loss, slightly more precise logits.
+    force_fp32_fused_lm_head()
+
     training = config_dict.get("training", {})
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
