@@ -122,7 +122,7 @@ def run_grpo(
     from datasets import Dataset
     from trl import GRPOConfig, GRPOTrainer
 
-    from .fused_head import force_fp32_fused_lm_head
+    from .fused_head import force_fp32_fused_lm_head, force_loss_onto_trainer_device
 
     # trl 1.19's fused LM head projects in bf16 and its backward uses
     # torch.addmm(out_dtype=float32), which cuBLAS only implements on
@@ -131,6 +131,12 @@ def run_grpo(
     # projection to fp32; the chunked kernel then takes its plain-fp32
     # path. Same loss, slightly more precise logits.
     force_fp32_fused_lm_head()
+
+    # The fused head scores on the LM head's device (cuda:1 under
+    # device_map="auto") while the Trainer's loss accumulator is on
+    # cuda:0, so the returned loss must be moved onto the Trainer's
+    # device or the first step dies (sft-training v9, Dec 12, 2026).
+    force_loss_onto_trainer_device()
 
     training = config_dict.get("training", {})
     output_dir = Path(output_dir)

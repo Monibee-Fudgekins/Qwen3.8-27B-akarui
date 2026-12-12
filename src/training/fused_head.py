@@ -37,12 +37,21 @@ Kaggle's T4 x2 ``device_map="auto"`` can put the head on the second GPU,
 so the launch dies with ``ValueError: Pointer argument cannot be accessed
 from Triton (cpu tensor?)`` (sft-training v8, Dec 11, 2026). trl's own
 pure-torch tiles compute the same chunked NLL without launching Triton.
+The loss the fused head returns also lands on the wrong device (see
+``force_loss_onto_trainer_device``): the head scores on cuda:1 under
+``device_map="auto"`` while the Trainer's loss accumulator is on cuda:0,
+so the first step dies with ``ValueError: Calculated loss must be on the
+original device`` (sft-training v9, Dec 12, 2026). Moving just the
+returned scalar onto the Trainer's device fixes it; the copy carries the
+gradient back, so training is unchanged.
 """
 
 from __future__ import annotations
 
 import functools
 import importlib
+
+import torch
 
 #: trl trainer modules that bind ``add_fused_lm_head`` at import time
 #: and call it (with defaults) when a trainer is constructed.
@@ -106,3 +115,63 @@ def force_fp32_fused_lm_head() -> None:
             "be applied. Refusing to train without it on this hardware."
         )
     _chunked_logprob._TRITON_AVAILABLE = False
+
+
+#: trl trainer classes whose ``compute_loss`` returns the fused-head loss
+#: on the LM head's device.
+_TRL_TRAINER_CLASSES = (
+    ("trl.trainer.sft_trainer", "SFTTrainer"),
+    ("trl.trainer.dpo_trainer", "DPOTrainer"),
+    ("trl.trainer.grpo_trainer", "GRPOTrainer"),
+)
+
+
+def force_loss_onto_trainer_device() -> None:
+    """Patch trl trainers so the loss they return sits on the Trainer's device.
+
+    With ``device_map="auto"`` on Kaggle's T4 x2 the model spills its tail
+    to the second GPU: the untied LM head lands on cuda:1 while the
+    Trainer's device (and its ``_tr_loss`` accumulator) is cuda:0.
+    trl's ``_fused_forward`` moves the hidden states and labels to the
+    head's device, so ``compute_loss`` returns a loss on cuda:1 and
+    transformers' inner loop raises::
+
+        ValueError: Calculated loss must be on the original device: cuda:0
+        but device in use is cuda:1
+
+    (sft-training v9, Dec 12, 2026 -- first epoch, before any loss was
+    logged.) The loss is a scalar, so this wrapper moves just the
+    returned scalar onto ``self.args.device`` -- the copy carries the
+    gradient back through the chunked kernel on cuda:1, so training is
+    unchanged. Call once, after trl is imported and before the trainer
+    is constructed. Idempotent: a second call leaves the existing
+    wrapper in place. Raises :class:`RuntimeError` if a trainer class
+    no longer exposes ``compute_loss`` (a trl layout change), instead
+    of training unpatched.
+    """
+    for module_name, class_name in _TRL_TRAINER_CLASSES:
+        module = importlib.import_module(module_name)
+        cls = getattr(module, class_name, None)
+        if cls is None:
+            raise RuntimeError(
+                f"trl layout changed: {module_name} no longer exposes "
+                f"{class_name}; the loss-device patch cannot be applied. "
+                "Refusing to train without it on this hardware."
+            )
+        original = cls.compute_loss
+        if getattr(original, "_akarui_loss_device_patched", False):
+            continue
+
+        @functools.wraps(original)
+        def _patched(self, model, inputs, return_outputs=False, num_items_in_batch=None, _original=original):
+            result = _original(
+                self, model, inputs, return_outputs=return_outputs, num_items_in_batch=num_items_in_batch
+            )
+            target = self.args.device
+            if return_outputs:
+                loss, outputs = result
+                return (loss.to(target) if isinstance(loss, torch.Tensor) else loss), outputs
+            return result.to(target) if isinstance(result, torch.Tensor) else result
+
+        _patched._akarui_loss_device_patched = True
+        cls.compute_loss = _patched
