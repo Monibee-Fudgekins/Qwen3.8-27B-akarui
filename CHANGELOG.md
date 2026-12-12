@@ -5,6 +5,17 @@ format follows Keep a Changelog; the repository uses semantic
 versioning and Kaggle model versions increment per published
 variation version.
 
+## [0.2.1](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/compare/v0.2.0...v0.2.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* force trl chunked log-prob onto torch tiles (Triton launch fails across GPUs) ([3a1c889](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/3a1c889b82e2e8dc222bad822bb5c20a9dd68e46))
+* fused LM head needs fp32 projection on T4 (CC 7.5) ([e5cf954](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/e5cf95443ab8121a791a68dbf2b3a26393496b45))
+* pin torchaudio 2.11.1 (CUDA 13.2) to match torch 2.15.0 ([8eecd17](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/8eecd176728be43b918ec731e7a53c4aef2c9070))
+* return trainer loss on the Trainer's device (split model) ([efd4101](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/efd4101ece3be02a47a9516e733c47be910e088b))
+* warmup_ratio removed in transformers 5.x — convert to warmup_steps ([40f8d39](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/40f8d39ded5b9092b6c82ec54acec5ae13f8a38e))
+
 ## [0.2.0](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/compare/v0.1.0...v0.2.0) (2026-12-10)
 
 
