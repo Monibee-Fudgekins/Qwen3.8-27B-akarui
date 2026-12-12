@@ -29,6 +29,14 @@ precisely, and the only cost is the fp32 tile buffers.
 
 The wrapper is idempotent and fails fast if a future trl layout removes
 the binding, so a silent no-op is impossible.
+
+The fused head's Triton kernels are also forced off (see
+``force_fp32_fused_lm_head``): they launch on the Trainer's current CUDA
+device while the head's tensors live on the LM head's device, and on
+Kaggle's T4 x2 ``device_map="auto"`` can put the head on the second GPU,
+so the launch dies with ``ValueError: Pointer argument cannot be accessed
+from Triton (cpu tensor?)`` (sft-training v8, Dec 11, 2026). trl's own
+pure-torch tiles compute the same chunked NLL without launching Triton.
 """
 
 from __future__ import annotations
@@ -46,14 +54,17 @@ _TRL_TRAINER_MODULES = (
 
 
 def force_fp32_fused_lm_head() -> None:
-    """Patch trl's trainer modules so the fused LM head runs in fp32.
+    """Patch trl's fused LM head so it trains on the Kaggle T4.
 
     Wraps each trainer module's ``add_fused_lm_head`` binding with a
-    wrapper that forces ``cast_lm_head_to_fp32=True``. Call once, after
-    trl is imported and before the trainer is constructed. Idempotent:
-    a second call leaves the existing wrapper in place. Raises
-    :class:`RuntimeError` if a trainer module no longer exposes the
-    binding (a trl layout change), instead of training unpatched.
+    wrapper that forces ``cast_lm_head_to_fp32=True``, and forces trl's
+    chunked log-probability kernel onto its pure-torch tiles (no Triton
+    launch). Call once, after trl is imported and before the trainer is
+    constructed. Idempotent: a second call leaves the existing wrapper
+    in place and re-sets the same flag. Raises :class:`RuntimeError` if
+    a trainer module no longer exposes the binding, or if trl no longer
+    exposes the Triton switch (a trl layout change), instead of
+    training unpatched.
     """
     for module_name in _TRL_TRAINER_MODULES:
         module = importlib.import_module(module_name)
@@ -74,3 +85,24 @@ def force_fp32_fused_lm_head() -> None:
 
         _patched._akarui_fp32_patched = True
         setattr(module, "add_fused_lm_head", _patched)
+
+    # Triton's chunked-logprob kernels launch on the Trainer's current
+    # CUDA device, but the fused head's tensors live on the LM head's
+    # device (``_fused_forward`` moves hidden states and labels there);
+    # with ``device_map="auto"`` on Kaggle's T4 x2 the head can sit on
+    # the second GPU, and the launch then dies with ``ValueError:
+    # Pointer argument cannot be accessed from Triton (cpu tensor?)``
+    # (sft-training v8, Dec 11, 2026). Force trl's own pure-torch tiles
+    # instead -- same chunked NLL math, no Triton launch, so the path is
+    # immune to which GPU holds the head. The fp32 cast above stays: the
+    # torch tiles' backward still uses ``_addmm_fp32``, which needs fp32
+    # inputs on this hardware.
+    import trl.kernels.chunked_logprob as _chunked_logprob
+
+    if not hasattr(_chunked_logprob, "_TRITON_AVAILABLE"):
+        raise RuntimeError(
+            "trl layout changed: trl.kernels.chunked_logprob no longer "
+            "exposes _TRITON_AVAILABLE; the torch-fallback patch cannot "
+            "be applied. Refusing to train without it on this hardware."
+        )
+    _chunked_logprob._TRITON_AVAILABLE = False
