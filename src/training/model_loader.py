@@ -82,7 +82,132 @@ def _quantization_config(config: dict):
     )
 
 
-def load_base_model(config: dict, device_map: str = "auto"):
+def resolve_device_map(config: dict, device_map: str | dict = "auto"):
+    """Compute the device map, putting the LM head on the Trainer's device.
+
+    With ``device_map="auto"`` on Kaggle's T4 x2, transformers' balanced
+    split puts the untied LM head on cuda:1 while the Trainer's device
+    (and its loss accumulator) is cuda:0. trl's fused head then scores
+    on cuda:1, the loss has to be copied back to cuda:0, and the first
+    backward crosses the device split through that copy node -- which
+    is where sft-training v10 stalled for 4h13m with no error and no
+    loss (Dec 12, 2026). The model cannot fit on one T4 (4-bit weights
+    alone are ~16.0 GB vs ~16.1 GB free per T4, before activations,
+    LoRA adapter/gradients and the 8-bit optimizer states), so the fix
+    is placement, not single-GPU loading: compute the same balanced
+    auto map from_pretrained would use, then move just the LM head to
+    cuda:0 and the (never executed in text-only training) vision tower
+    to cuda:1 to make room. The loss is then computed on cuda:0, the
+    copy node disappears, and the only remaining device crossing is
+    the backbone split between layers 32 and 33, which v9 proved works
+    in the forward and in the cuda:1 half of the backward.
+
+    The map is computed on a meta-device model with the real 4-bit
+    quantizer and the box's real free memory, using the same
+    transformers functions from_pretrained uses, so it tracks the auto
+    split exactly. On any failure this returns ``"auto"`` (current
+    behaviour) with a loud warning -- the loss wrapper in
+    ``fused_head`` and the flush-markers still apply, so the run is no
+    worse than v10 and the log shows the fallback.
+    """
+    import logging
+
+    if device_map != "auto":
+        return device_map
+    logger = logging.getLogger(__name__)
+    try:
+        import bitsandbytes as bnb
+        import torch
+        from transformers import AutoConfig, AutoModelForImageTextToText
+        from transformers.integrations.accelerate import _get_device_map
+        from transformers.quantizers.auto import get_hf_quantizer
+
+        from accelerate.utils.modeling import check_device_map
+
+        base_model = config.get("base_model", BASE_MODEL)
+        base_revision = config.get("base_revision", BASE_REVISION)
+        model_config = AutoConfig.from_pretrained(
+            base_model, revision=base_revision, trust_remote_code=False
+        )
+        with torch.device("meta"):
+            model = AutoModelForImageTextToText.from_config(
+                model_config, dtype=torch.bfloat16, trust_remote_code=False
+            )
+        # Match from_pretrained's quant-aware sizing: a plain Linear
+        # sizes as bf16, so replace the linears with Linear4bit before
+        # computing the map (the same replacement the map probe uses).
+        for name, module in list(model.named_modules()):
+            if isinstance(module, torch.nn.Linear):
+                parent = model
+                for part in name.split(".")[:-1]:
+                    parent = getattr(parent, part)
+                setattr(
+                    parent,
+                    name.split(".")[-1],
+                    bnb.nn.Linear4bit(
+                        module.in_features,
+                        module.out_features,
+                        bias=module.bias is not None,
+                        device="meta",
+                    ),
+                )
+        hf_quantizer, _, _ = get_hf_quantizer(
+            model_config, _quantization_config(config), "auto", True, {}
+        )
+        device_map_dict = _get_device_map(model, "auto", None, hf_quantizer)
+        # Placement overrides: LM head onto the Trainer's device
+        # (cuda:0); vision tower onto cuda:1 (never executed in
+        # text-only training, so this costs nothing and frees the
+        # head's room on cuda:0).
+        if "lm_head" not in device_map_dict:
+            raise RuntimeError("auto device map has no 'lm_head' entry")
+        device_map_dict["lm_head"] = 0
+        if "model.visual" in device_map_dict:
+            device_map_dict["model.visual"] = 1
+        check_device_map(model, device_map_dict)
+        logger.info(
+            "device map resolved: lm_head on cuda:0, model.visual on "
+            "cuda:1; %s",
+            device_map_dict,
+        )
+        return device_map_dict
+    except Exception as exc:  # noqa: BLE001 - fall back to "auto"
+        logger.warning(
+            "could not resolve custom device map (%s); falling back to "
+            'device_map="auto" (the loss will be copied to the Trainer '
+            "device by fused_head)",
+            exc,
+        )
+        return "auto"
+
+
+def log_device_placement(model) -> None:
+    """Print where the loaded model landed (flush marker for the log).
+
+    Shows the LM head's device from the dispatch map and from the
+    weight itself (ground truth), plus the module count per device,
+    so the next Kaggle log proves the placement fix took effect.
+    """
+    device_map = getattr(model, "hf_device_map", None)
+    if not device_map:
+        print("[akarui] device map: unavailable (model not device-mapped)", flush=True)
+        return
+    per_device: dict[str, int] = {}
+    for device in device_map.values():
+        per_device[str(device)] = per_device.get(str(device), 0) + 1
+    print(
+        f"[akarui] device map: lm_head on {device_map.get('lm_head', 'unknown')}; "
+        f"modules per device: {per_device}",
+        flush=True,
+    )
+    try:
+        weight_device = model.get_output_embeddings().weight.device
+        print(f"[akarui] lm_head weight device: {weight_device}", flush=True)
+    except Exception:  # noqa: BLE001 - the map line above is enough
+        pass
+
+
+def load_base_model(config: dict, device_map: str | dict = "auto"):
     """Load Qwen/Qwen3.8-27B at the pinned revision with 4-bit NF4
     double quantization and BF16 compute.
 
@@ -113,15 +238,19 @@ def load_base_model(config: dict, device_map: str = "auto"):
             f"for {base_model}; expected {EXPECTED_MODEL_TYPE!r}. Refusing "
             "to load a model that is not the pinned Qwen3.8-27B."
         )
+    resolved_map = resolve_device_map(config, device_map)
+    print("[akarui] loading base model ...", flush=True)
     model = AutoModelForImageTextToText.from_pretrained(
         base_model,
         revision=base_revision,
         quantization_config=_quantization_config(config),
-        device_map=device_map,
+        device_map=resolved_map,
         torch_dtype=torch.bfloat16,
         trust_remote_code=False,
     )
     model.config.use_cache = False
+    print("[akarui] base model loaded", flush=True)
+    log_device_placement(model)
     return model
 
 

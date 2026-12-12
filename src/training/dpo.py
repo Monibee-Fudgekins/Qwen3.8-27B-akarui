@@ -165,6 +165,9 @@ def run_dpo(
     # device_map="auto") while the Trainer's loss accumulator is on
     # cuda:0, so the returned loss must be moved onto the Trainer's
     # device or the first step dies (sft-training v9, Dec 12, 2026).
+    # resolve_device_map() now usually makes this copy unnecessary
+    # (LM head onto cuda:0); the wrapper stays as a safety net and
+    # carries the flush-markers that locate any remaining hang.
     force_loss_onto_trainer_device()
 
     seed = int(training.get("seed", 42))
@@ -229,6 +232,7 @@ def run_dpo(
     # implementation, see src/training/runtime_guard.py).
     guard_callback = runtime_guard_callback(guard, logger)
 
+    print("[akarui] building trainer ...", flush=True)
     trainer = DPOTrainer(
         model=model,
         ref_model=None,
@@ -238,6 +242,7 @@ def run_dpo(
         peft_config=lora_config,
         callbacks=[guard_callback],
     )
+    print("[akarui] starting trainer.train()", flush=True)
     trainer.train(resume_from_checkpoint=str(resume_from) if resume_from else None)
     trainer.save_model(str(output_dir))
     tokenizer.save_pretrained(str(output_dir))

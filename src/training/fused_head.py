@@ -44,6 +44,23 @@ so the first step dies with ``ValueError: Calculated loss must be on the
 original device`` (sft-training v9, Dec 12, 2026). Moving just the
 returned scalar onto the Trainer's device fixes it; the copy carries the
 gradient back, so training is unchanged.
+
+That copy node is where sft-training v10 stalled (Dec 12, 2026): after
+the v9 fix the kernel ran 4h13m on Kaggle's T4 x2 with no error, no
+loss and no new log line since ~794s (model loading). The first backward
+is the first time gradients flow across the cuda:0/cuda:1 split through
+that copy node -- the forward, the cuda:1 half of the backward, and the
+backbone crossing were all proven working by v9, and the optimizer step
+was never reached. The placement fix in ``model_loader.resolve_device_map``
+removes the copy node entirely (LM head onto cuda:0, vision tower onto
+cuda:1), so the loss is computed on the Trainer's device. The loss
+wrapper below stays as a safety net, and it now carries flush-markers
+(see ``_mark_loss_call``) that pinpoint any remaining hang to a single
+phase: no ``compute_loss #1`` line means the hang is before the first
+forward; a ``compute_loss #1`` line with no "backward: grad reached"
+line means the hang is in the first backward; calls 1-4 with no call 5
+means the hang is in the first optimizer step (call 5 is the first
+micro-batch of optimizer step 2, so it proves step 1 completed).
 """
 
 from __future__ import annotations
@@ -126,6 +143,57 @@ _TRL_TRAINER_CLASSES = (
 )
 
 
+
+#: Diagnostic state for the loss wrapper's flush-markers (see
+#: ``_mark_loss_call``). ``calls`` counts compute_loss invocations;
+#: ``hooks_armed`` is set once the one-shot backward hooks are attached.
+_LOSS_MARKER = {"calls": 0, "hooks_armed": False}
+
+
+def _mark_loss_call(original_loss, moved_loss, target) -> None:
+    """Flush-markers that locate a first-step hang from the log.
+
+    Called by the loss wrapper on every compute_loss return. Prints
+    the first four calls (the first optimizer step's micro-batches)
+    and then a heartbeat every 200 calls, so the log shows exactly
+    where a hang sits: no call 1 = before the first forward; calls
+    1-4 but no call 5 = inside the first optimizer step. On the first
+    training call it also arms two one-shot backward hooks: one fires
+    when the backward reaches the moved loss (backward started), the
+    other -- only when a cross-device copy actually happened -- fires
+    when the copy backward delivers the grad to the original loss. If
+    the first fires but the second never does, the backward is stuck
+    in the copy node. Markers never break training: hook arming is
+    guarded and any failure is printed as a warning.
+    """
+    _LOSS_MARKER["calls"] += 1
+    n = _LOSS_MARKER["calls"]
+    copied = original_loss.device != target
+    if n <= 4 or n % 200 == 0:
+        print(
+            f"[akarui] compute_loss #{n}: loss on {original_loss.device}, "
+            f"target {target}"
+            + (" (copy to trainer device)" if copied else " (already on trainer device)"),
+            flush=True,
+        )
+    if not _LOSS_MARKER["hooks_armed"] and original_loss.grad_fn is not None:
+        _LOSS_MARKER["hooks_armed"] = True
+        try:
+            def _on_moved_grad(grad):
+                print("[akarui] backward: grad reached moved loss (backward started)", flush=True)
+                return grad
+
+            moved_loss.register_hook(_on_moved_grad)
+            if copied:
+                def _on_original_grad(grad):
+                    print("[akarui] backward: grad arrived on original loss -- copy node OK", flush=True)
+                    return grad
+
+                original_loss.register_hook(_on_original_grad)
+        except Exception as exc:  # noqa: BLE001 - markers must never break training
+            print(f"[akarui] warning: could not arm backward hooks: {exc}", flush=True)
+
+
 def force_loss_onto_trainer_device() -> None:
     """Patch trl trainers so the loss they return sits on the Trainer's device.
 
@@ -170,8 +238,16 @@ def force_loss_onto_trainer_device() -> None:
             target = self.args.device
             if return_outputs:
                 loss, outputs = result
-                return (loss.to(target) if isinstance(loss, torch.Tensor) else loss), outputs
-            return result.to(target) if isinstance(result, torch.Tensor) else result
+                if isinstance(loss, torch.Tensor):
+                    moved_loss = loss.to(target)
+                    _mark_loss_call(loss, moved_loss, target)
+                    return moved_loss, outputs
+                return result
+            if isinstance(result, torch.Tensor):
+                moved_loss = result.to(target)
+                _mark_loss_call(result, moved_loss, target)
+                return moved_loss
+            return result
 
         _patched._akarui_loss_device_patched = True
         cls.compute_loss = _patched
