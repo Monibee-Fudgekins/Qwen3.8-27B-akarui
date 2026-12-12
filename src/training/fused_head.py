@@ -61,6 +61,27 @@ forward; a ``compute_loss #1`` line with no "backward: grad reached"
 line means the hang is in the first backward; calls 1-4 with no call 5
 means the hang is in the first optimizer step (call 5 is the first
 micro-batch of optimizer step 2, so it proves step 1 completed).
+
+The placement fix proved itself and then hit the next wall: sft-training
+v11 (Dec 12, 2026) failed after 20m12s on a CUDA out-of-memory in the
+backward, in ``trl/kernels/chunked_logprob.py::_backward_tile`` -- 0/600
+steps, no loss, ``compute_loss #4`` never appeared. The markers prove the
+placement fix worked (lm_head on cuda:0, ``compute_loss #1/#2/#3``, the
+backward started, no copy node), so the V10 hang is gone; the backward
+itself now runs out of memory on cuda:0. The mechanism, measured in the
+venv (see ``probe_transient.py``): the torch-path ``_backward_tile``
+allocates ~7-9 fp32 ``[n, chunk_size]`` tiles per vocabulary chunk plus
+a dequantized ``[chunk_size, 5120]`` weight chunk -- ~910 KB per token
+at the default chunk size 32768, i.e. a ~4.5 GB transient at seq 4096.
+cuda:0 holds ~10.58 GB of weights after the placement fix (lm_head
+stays bf16, 2.54 GB -- transformers' ``get_keys_to_not_convert`` skips
+it, so the auto split is layers 0-27 on cuda:0, not 0-32), leaving
+~3.2 GB free once boundaries, the LoRA adapter/grads and the framework
+are counted. The fix is to shrink the tile, not the model: setting
+``trl.trainer.utils._CHUNKED_LOGPROB_CHUNK_SIZE`` to 8192 quarters the
+transient (~1.2 GB at seq 4096) with bit-identical log-probs and grads
+(verified in the venv). Same math, same loss, same placement -- the loss
+is still computed on cuda:0, so no copy node returns.
 """
 
 from __future__ import annotations
@@ -69,6 +90,16 @@ import functools
 import importlib
 
 import torch
+
+#: Vocabulary width of one chunked-logprob tile. trl's default is 32768;
+#: the torch-path backward allocates ~7-9 fp32 [n, chunk] tiles per
+#: vocab chunk plus a dequantized [chunk, 5120] weight chunk, which is
+#: ~910 KB per scored token at 32768 -- a ~4.5 GB transient at seq 4096
+#: that OOMs cuda:0 (sft-training v11, Dec 12, 2026). 8192 quarters it
+#: (~1.2 GB at seq 4096) with bit-identical log-probs and grads
+#: (probe_chunk_size.py). Only the tile width changes; the loss, the
+#: placement and the training dynamics are unchanged.
+_CHUNKED_LOGPROB_CHUNK_SIZE = 8192
 
 #: trl trainer modules that bind ``add_fused_lm_head`` at import time
 #: and call it (with defaults) when a trainer is constructed.
@@ -132,6 +163,33 @@ def force_fp32_fused_lm_head() -> None:
             "be applied. Refusing to train without it on this hardware."
         )
     _chunked_logprob._TRITON_AVAILABLE = False
+    # trl's chunked log-probability kernel projects the vocabulary in
+    # tiles of _CHUNKED_LOGPROB_CHUNK_SIZE columns (default 32768).
+    # Its torch-path backward allocates ~7-9 fp32 [n, chunk] tiles per
+    # vocab chunk plus a dequantized [chunk, 5120] weight chunk --
+    # measured ~910 KB per scored token at 32768, i.e. a ~4.5 GB
+    # transient at seq 4096 that OOMs cuda:0, where only ~3.2 GB is
+    # free (sft-training v11, Dec 12, 2026). Shrink the tile to 8192:
+    # the transient quarters (~1.2 GB at seq 4096) with bit-identical
+    # log-probs and grads. _fused_forward reads this constant from
+    # trl.trainer.utils at call time, so setting the module attribute
+    # before trainer construction is enough; fail fast if a future
+    # trl drops it, instead of training unpatched.
+    import trl.trainer.utils as _trl_utils
+
+    if not hasattr(_trl_utils, "_CHUNKED_LOGPROB_CHUNK_SIZE"):
+        raise RuntimeError(
+            "trl layout changed: trl.trainer.utils no longer exposes "
+            "_CHUNKED_LOGPROB_CHUNK_SIZE; the chunk-size patch cannot "
+            "be applied. Refusing to train without it on this hardware."
+        )
+    _old_chunk_size = _trl_utils._CHUNKED_LOGPROB_CHUNK_SIZE
+    _trl_utils._CHUNKED_LOGPROB_CHUNK_SIZE = _CHUNKED_LOGPROB_CHUNK_SIZE
+    print(
+        f"[akarui] chunked logprob chunk_size: {_old_chunk_size} -> "
+        f"{_CHUNKED_LOGPROB_CHUNK_SIZE}",
+        flush=True,
+    )
 
 
 #: trl trainer classes whose ``compute_loss`` returns the fused-head loss
@@ -150,7 +208,7 @@ _TRL_TRAINER_CLASSES = (
 _LOSS_MARKER = {"calls": 0, "hooks_armed": False}
 
 
-def _mark_loss_call(original_loss, moved_loss, target) -> None:
+def _mark_loss_call(original_loss, moved_loss, target, inputs=None) -> None:
     """Flush-markers that locate a first-step hang from the log.
 
     Called by the loss wrapper on every compute_loss return. Prints
@@ -176,6 +234,38 @@ def _mark_loss_call(original_loss, moved_loss, target) -> None:
             + (" (copy to trainer device)" if copied else " (already on trainer device)"),
             flush=True,
         )
+    if n == 1:
+        # First call only: settle the two numbers the v11 OOM turned
+        # on -- the real tokens scored per micro-batch and the real
+        # memory on the head's device -- so the next diagnosis reads
+        # them off the log instead of re-deriving them. (The v11 OOM
+        # is fully explained at seq 4096 and only partially at the
+        # row lengths the collator should produce, so the true N is
+        # worth printing rather than assuming.)
+        try:
+            detail = []
+            if inputs is not None:
+                ids = inputs.get("input_ids") if isinstance(inputs, dict) else None
+                if ids is not None:
+                    detail.append(f"tokens={tuple(ids.shape)}")
+            try:
+                import trl.trainer.utils as _trl_utils
+
+                detail.append(f"chunk_size={_trl_utils._CHUNKED_LOGPROB_CHUNK_SIZE}")
+            except Exception:  # noqa: BLE001 - the memory line is enough
+                pass
+            if torch.cuda.is_available():
+                dev = target if isinstance(target, torch.device) else torch.device(target)
+                alloc = torch.cuda.memory_allocated(dev) / 1e9
+                reserved = torch.cuda.memory_reserved(dev) / 1e9
+                total = torch.cuda.get_device_properties(dev).total_memory / 1e9
+                detail.append(
+                    f"cuda alloc={alloc:.2f} GB reserved={reserved:.2f} GB total={total:.2f} GB"
+                )
+            if detail:
+                print("[akarui] compute_loss #1: " + ", ".join(detail), flush=True)
+        except Exception as exc:  # noqa: BLE001 - markers must never break training
+            print(f"[akarui] warning: could not print first-call details: {exc}", flush=True)
     if not _LOSS_MARKER["hooks_armed"] and original_loss.grad_fn is not None:
         _LOSS_MARKER["hooks_armed"] = True
         try:
@@ -240,12 +330,12 @@ def force_loss_onto_trainer_device() -> None:
                 loss, outputs = result
                 if isinstance(loss, torch.Tensor):
                     moved_loss = loss.to(target)
-                    _mark_loss_call(loss, moved_loss, target)
+                    _mark_loss_call(loss, moved_loss, target, inputs)
                     return moved_loss, outputs
                 return result
             if isinstance(result, torch.Tensor):
                 moved_loss = result.to(target)
-                _mark_loss_call(result, moved_loss, target)
+                _mark_loss_call(result, moved_loss, target, inputs)
                 return moved_loss
             return result
 

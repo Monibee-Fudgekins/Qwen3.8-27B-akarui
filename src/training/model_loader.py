@@ -91,16 +91,21 @@ def resolve_device_map(config: dict, device_map: str | dict = "auto"):
     on cuda:1, the loss has to be copied back to cuda:0, and the first
     backward crosses the device split through that copy node -- which
     is where sft-training v10 stalled for 4h13m with no error and no
-    loss (Dec 12, 2026). The model cannot fit on one T4 (4-bit weights
-    alone are ~16.0 GB vs ~16.1 GB free per T4, before activations,
+    loss (Dec 12, 2026). The model cannot fit on one T4 (weights
+    alone are ~17.9 GB vs ~16.1 GB free per T4, before activations,
     LoRA adapter/gradients and the 8-bit optimizer states), so the fix
     is placement, not single-GPU loading: compute the same balanced
     auto map from_pretrained would use, then move just the LM head to
     cuda:0 and the (never executed in text-only training) vision tower
     to cuda:1 to make room. The loss is then computed on cuda:0, the
     copy node disappears, and the only remaining device crossing is
-    the backbone split between layers 32 and 33, which v9 proved works
-    in the forward and in the cuda:1 half of the backward.
+    the backbone split between layers 27 and 28, which v9 proved works
+    in the forward and in the cuda:1 half of the backward. (The split
+    is 27/28, not 32/33: lm_head stays bf16, 2.54 GB, because
+    transformers' get_keys_to_not_convert skips it, so the auto map
+    puts layers 0-27 on cuda:0; post-fix cuda:0 holds 10.41 GB of
+    weights. The v10 notes' 0-32 split came from a probe that replaced
+    every linear with Linear4bit, including lm_head.)
 
     The map is computed on a meta-device model with the real 4-bit
     quantizer and the box's real free memory, using the same
