@@ -511,3 +511,9 @@ def test_no_workflow_stages_records_all_or_nothing():
                     f"{workflow.name}: a failing `git add` is swallowed: {line.strip()}"
                 )
 
+
+def test_weekly_guard_treats_every_cancel_status_as_a_dead_cycle():
+    """Kaggle says CANCEL_ACKNOWLEDGED, never the word "cancelled"."""
+    guard = _step(_steps(WEEKLY, "trigger"), "Check for an active cycle")
+    assert '"cancel" in text' in guard["run"]
+    assert '"cancelled" in text' not in guard["run"]

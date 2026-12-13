@@ -83,6 +83,22 @@ QUOTA_MARKERS = ("weekly gpu quota", "weekly quota", "gpu quota")
 STATUS_PARSE_ATTEMPTS = 3
 STATUS_PARSE_RETRY_SECONDS = 30
 
+#: (substring of the lowercased status output, status returned), in
+#: match order. Kaggle reports a stopped kernel as
+#: ``KernelWorkerStatus.CANCEL_ACKNOWLEDGED`` (and
+#: ``CANCEL_REQUESTED`` while the stop is in flight), never as the
+#: word "cancelled", so every cancel form is matched on "cancel" and
+#: reported as ``cancelled``. Without this the check workflow raised
+#: "could not parse kernel status" on every run over a cancelled
+#: kernel (Check run 2026-12-13) and the cycle never closed.
+STATUS_MARKERS = (
+    ("complete", "complete"),
+    ("error", "error"),
+    ("cancel", "cancelled"),
+    ("running", "running"),
+    ("queued", "queued"),
+)
+
 
 class QuotaExceededError(RuntimeError):
     """``kaggle kernels push`` was refused: weekly GPU quota exhausted."""
@@ -170,6 +186,10 @@ def ensure_packaged_kernel(notebook_dir: Path, repo_root: Path) -> None:
 def kernel_status(kernel: str) -> str:
     """Return the Kaggle kernel status (e.g. ``complete``), lowercased.
 
+    One of ``complete``, ``error``, ``cancelled``, ``running``,
+    ``queued``. Every Kaggle cancel status (``CANCEL_REQUESTED``,
+    ``CANCEL_ACKNOWLEDGED``) is returned as ``cancelled``.
+
     Retries a few times when the status call's output cannot be parsed
     at all (propagation delay right after a push). After the retries
     it raises with the raw CLI output -- stdout and stderr -- so the
@@ -184,8 +204,8 @@ def kernel_status(kernel: str) -> str:
             f"stdout={result.stdout.strip()!r} "
             f"stderr={result.stderr.strip()!r}"
         )
-        for status in ("complete", "error", "cancelled", "running", "queued"):
-            if status in output:
+        for marker, status in STATUS_MARKERS:
+            if marker in output:
                 return status
         if attempt < STATUS_PARSE_ATTEMPTS - 1:
             print(

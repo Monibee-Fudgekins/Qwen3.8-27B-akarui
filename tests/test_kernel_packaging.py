@@ -595,6 +595,38 @@ def test_kernel_status_error_names_the_raw_output(tmp_path: Path, monkeypatch):
         trigger_kaggle.kernel_status("monibeefudgekins/akarui-eval-baseline")
 
 
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        # Verbatim from Check run 2026-12-13: the status parser knew
+        # only the word "cancelled" and raised on this on every run.
+        ('KernelWorkerStatus.CANCEL_ACKNOWLEDGED', "cancelled"),
+        ('KernelWorkerStatus.CANCEL_REQUESTED', "cancelled"),
+        ("cancelled", "cancelled"),
+        ('KernelWorkerStatus.COMPLETE', "complete"),
+        ('KernelWorkerStatus.ERROR', "error"),
+        ('KernelWorkerStatus.RUNNING', "running"),
+        ('KernelWorkerStatus.QUEUED', "queued"),
+    ],
+)
+def test_kernel_status_parses_every_kaggle_status(monkeypatch, raw, expected):
+    calls = {"n": 0}
+
+    def fake_cli(args):
+        calls["n"] += 1
+        return _cli_result(
+            stdout=f'monibeefudgekins/akarui-sft-training has status "{raw}"'
+        )
+
+    monkeypatch.setattr(trigger_kaggle, "_run_cli", fake_cli)
+    monkeypatch.setattr(trigger_kaggle.time, "sleep", lambda _: None)
+    assert (
+        trigger_kaggle.kernel_status("monibeefudgekins/akarui-sft-training")
+        == expected
+    )
+    assert calls["n"] == 1  # parsed on the first call, no retry
+
+
 # --- self-bootstrap + baked mode (run #7 failure, 2026-11-20) ---------
 # `kaggle kernels push` uploads ONLY the notebook file named as
 # code_file, so the packaged notebook must clone the public repo at
