@@ -37,7 +37,8 @@ python scripts/trigger_kaggle.py --notebook-dir kernels/eval \
     --kernel monibeefudgekins/akarui-eval-candidate \
     --run-record output/kaggle-eval-run.json
 
-# Base mode: measure the base model (how the baseline gets measured)
+# Base mode: measure the base model (how the baseline gets measured;
+# the scheduled weekly run does this by itself until a baseline exists)
 python scripts/package_eval_kernel.py --mode base --out kernels/eval
 python scripts/trigger_kaggle.py --notebook-dir kernels/eval \
     --kernel monibeefudgekins/akarui-eval-baseline \

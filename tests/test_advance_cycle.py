@@ -288,3 +288,77 @@ def test_save_and_load_state_round_trip(tmp_path: Path):
     assert loaded["mode"] == "candidate"
     assert loaded["updated_at"]
     assert advance_cycle.load_state(tmp_path / "missing.json") is None
+
+
+def test_mark_failed_closes_the_cycle_and_commits(ctx):
+    state_path = _write_state(
+        ctx["state_path"], _base_state(mode="base", phase="eval")
+    )
+    state = advance_cycle.mark_failed(
+        state_path, ctx["repo"], "  baseline not recorded  "
+    )
+    assert state["phase"] == "failed"
+    assert state["failure"] == "baseline not recorded"
+    on_disk = json.loads(state_path.read_text())
+    assert on_disk["phase"] == "failed"
+    assert on_disk["mode"] == "base"
+    assert len(ctx["calls"]["commits"]) == 1
+    # A failed cycle is terminal: the next check does nothing with it,
+    # and no kernel status was needed to close it.
+    action, _, _ = advance_cycle.advance(state_path, ctx["repo"])
+    assert action == "none"
+    assert ctx["calls"]["status"] == []
+
+
+def test_mark_failed_refuses_missing_state_and_empty_reason(ctx):
+    with pytest.raises(ValueError, match="no cycle state file"):
+        advance_cycle.mark_failed(ctx["state_path"], ctx["repo"], "reason")
+    state_path = _write_state(ctx["state_path"], _base_state(phase="eval"))
+    with pytest.raises(ValueError, match="failure reason"):
+        advance_cycle.mark_failed(state_path, ctx["repo"], "   ")
+    assert json.loads(state_path.read_text())["phase"] == "eval"
+    assert ctx["calls"]["commits"] == []
+
+
+def test_main_mark_failed_needs_no_kaggle_auth(tmp_path: Path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    state_path = _write_state(
+        repo / "evaluation" / "akarui-cycle.json",
+        _base_state(mode="base", phase="eval"),
+    )
+
+    def _no_auth():
+        raise AssertionError("--mark-failed must not touch Kaggle auth")
+
+    monkeypatch.setattr(advance_cycle, "configure_kaggle_auth", _no_auth)
+    monkeypatch.setattr(
+        advance_cycle, "kernel_status",
+        lambda kernel: (_ for _ in ()).throw(AssertionError("no status call")),
+    )
+    commits = []
+    monkeypatch.setattr(
+        advance_cycle, "git_commit_file",
+        lambda root, path, message: commits.append(message),
+    )
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    rc = advance_cycle.main([
+        "--state", str(state_path), "--repo-root", str(repo),
+        "--mark-failed", "baseline not recorded",
+    ])
+    assert rc == 0
+    assert json.loads(state_path.read_text())["phase"] == "failed"
+    assert len(commits) == 1
+
+
+def test_main_mark_failed_without_state_exits_one(tmp_path: Path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.setattr(
+        advance_cycle, "git_commit_file", lambda root, path, message: None
+    )
+    rc = advance_cycle.main([
+        "--state", "evaluation/akarui-cycle.json", "--repo-root", str(repo),
+        "--mark-failed", "baseline not recorded",
+    ])
+    assert rc == 1

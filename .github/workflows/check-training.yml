@@ -10,6 +10,9 @@
 #   phase=eval + eval COMPLETE         -> download outputs, run the
 #      gate/promote (candidate) or record the baseline (base), commit
 #   phase=training/eval + kernel ERROR -> fail loudly, state phase=failed
+#   phase=eval (base) + eval COMPLETE but nothing recordable
+#      (no results file / no measured score) -> fail loudly, state
+#      phase=failed, so the next scheduled run measures again
 #   phase=training/eval + still running -> exit quietly, no failure
 #   no state / phase idle|done|failed  -> exit quietly
 #
@@ -134,7 +137,7 @@ jobs:
           fi
           # Kaggle's output layout may nest files; resolve by searching.
           EVAL_RESULTS="$(find output/eval -name evaluation-results.json | head -1)"
-          if [ -z "$EVAL_RESULTS" ]; then echo "error: evaluation-results.json not found in eval kernel output"; exit 1; fi
+          if [ -z "$EVAL_RESULTS" ]; then echo "missing_results=true" >> "$GITHUB_OUTPUT"; echo "error: evaluation-results.json not found in eval kernel output"; exit 1; fi
           echo "eval_results=$EVAL_RESULTS" >> "$GITHUB_OUTPUT"
           if [ "$MODE" = "candidate" ]; then
             ADAPTER_DIR="$(dirname "$(find output/adapter -name training_manifest.json | head -1)")"
@@ -145,6 +148,7 @@ jobs:
           KAGGLE_TOKEN: ${{ secrets.KAGGLE_TOKEN }}
 
       - name: Record measured baseline
+        id: baseline
         if: ${{ steps.advance.outputs.action == 'completed' && steps.advance.outputs.mode == 'base' }}
         run: |
           if python -c "import sys; sys.path.insert(0, 'src'); from src.evaluation.baseline import load_measured; sys.exit(0 if load_measured('evaluation/baseline_results.json') is None else 1)"; then
@@ -152,6 +156,20 @@ jobs:
           else
             echo "baseline already measured; leaving it in place (re-measure locally with --force if intended)"
           fi
+
+      # The base-model eval finished but produced nothing recordable
+      # (no results file, or no measured score). Without this step the
+      # state would stay at phase=eval over a COMPLETE kernel: every
+      # later check would fail the same way and the weekly guard would
+      # keep skipping new dispatches. Close the cycle as failed so the
+      # next scheduled run measures the baseline again. The job still
+      # fails (an earlier step failed), so the miss stays visible.
+      # A failed `kaggle kernels output` call sets no missing_results
+      # output, so a download hiccup is retried by the next check as
+      # before. Candidate-mode cycles are not touched by this step.
+      - name: Close the cycle when the baseline could not be recorded
+        if: ${{ failure() && steps.advance.outputs.mode == 'base' && (steps.baseline.conclusion == 'failure' || steps.outputs.outputs.missing_results == 'true') }}
+        run: python scripts/advance_cycle.py --mark-failed "base-model evaluation finished without a recordable measured score; baseline not recorded"
 
       - name: Resolve release versions
         if: ${{ steps.advance.outputs.action == 'completed' && steps.advance.outputs.mode != 'base' }}

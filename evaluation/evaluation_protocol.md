@@ -220,7 +220,14 @@ measured**. Measurement: run the eval kernel in base mode
 `output/evaluation-results.json`, and run
 `scripts/record_baseline.py --evaluation <that file>`, which writes
 the canonical measured record and refuses unmeasured input or an
-already-measured baseline (without `--force`). The first candidate
+already-measured baseline (without `--force`). The weekly workflow
+does this by itself: a scheduled run with no measured baseline and
+no measured champion runs in base mode
+(`scripts/cycle_start.py resolve-mode`), the check workflow records
+the result, and scheduled runs train candidates from then on. If
+the base-mode eval finishes without a recordable score, the check
+workflow closes that cycle as failed and the next scheduled run
+measures again. The first candidate
 must then beat that measured baseline score by at least
 `min_normalized_score_improvement` — the gate compares against the
 baseline, it does not wave the first promotion through.
