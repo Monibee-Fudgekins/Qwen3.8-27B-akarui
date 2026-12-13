@@ -187,6 +187,16 @@ training notebook via `scripts/trigger_kaggle.py` using the
 follows the run. GitHub-hosted runners never train the 27B model
 and never load it — training and evaluation run on Kaggle.
 
+The scheduled run picks its own mode (`scripts/cycle_start.py`):
+while neither a measured baseline nor a measured champion is on
+record it measures the base model (base mode, no training that
+week), because the promotion gate has nothing to compare a
+candidate against until then. Once
+`evaluation/baseline_results.json` holds a measured score, every
+scheduled run trains and evaluates a candidate, and a candidate is
+promoted only when it beats the current reference. A manual
+dispatch always runs the mode it is given.
+
 The training file grows on its own: `weekly-data.yml` (Tuesdays
 08:00 UTC, the day before training) generates new synthetic tasks,
 runs and scores a solution for each in the sandbox, and appends the
