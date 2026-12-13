@@ -9,7 +9,8 @@
 #   phase=training + training COMPLETE  -> package + trigger the eval kernel
 #   phase=eval + eval COMPLETE         -> download outputs, run the
 #      gate/promote (candidate) or record the baseline (base), commit
-#   phase=training/eval + kernel ERROR -> fail loudly, state phase=failed
+#   phase=training/eval + kernel ERROR or CANCELLED (any Kaggle cancel
+#      status) -> fail loudly once, state phase=failed
 #   phase=eval (base) + eval COMPLETE but nothing recordable
 #      (no results file / no measured score) -> fail loudly, state
 #      phase=failed, so the next scheduled run measures again
@@ -220,6 +221,16 @@ jobs:
           path.write_text(json.dumps(state, indent=2) + "\n")
           print("cycle marked done")
           EOF
-          git add releases/ evaluation/baseline_results.json evaluation/champion_results.json evaluation/akarui-cycle.json 2>/dev/null || true
+          # Stage each record that exists, one path at a time. A single
+          # `git add a b c` is all-or-nothing: one missing path (no
+          # releases/ before the first gate decision, no
+          # champion_results.json before the first promotion) makes git
+          # stage NOTHING, and with `|| true` the done state was then
+          # never committed -- the cycle stayed at phase=eval for good.
+          for path in releases evaluation/baseline_results.json evaluation/champion_results.json evaluation/akarui-cycle.json; do
+            if [ -e "$path" ]; then
+              git add -- "$path"
+            fi
+          done
           git diff --cached --quiet || git commit -m "chore: record weekly gate decision $(date -u +%Y-%m-%d)"
           git push
