@@ -187,6 +187,12 @@ training notebook via `scripts/trigger_kaggle.py` using the
 follows the run. GitHub-hosted runners never train the 27B model
 and never load it — training and evaluation run on Kaggle.
 
+The training file grows on its own: `weekly-data.yml` (Tuesdays
+08:00 UTC, the day before training) generates new synthetic tasks,
+runs and scores a solution for each in the sandbox, and appends the
+rows that pass to `data/train.jsonl` as a new dataset version. See
+[`data/README.md`](data/README.md#weekly-rows).
+
 ### Kaggle kernel packaging
 
 The training notebook runs on Kaggle from a self-contained kernel
