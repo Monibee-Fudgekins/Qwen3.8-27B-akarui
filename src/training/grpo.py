@@ -126,6 +126,7 @@ def run_grpo(
         StepMarkerCallback,
         arm_training_step_markers,
         force_fp32_fused_lm_head,
+        force_gdn_chunk_size_32,
         force_loss_onto_trainer_device,
         require_flash_linear_attention,
     )
@@ -145,6 +146,15 @@ def run_grpo(
     # without fla; the check runs before the model is loaded because
     # the kernel is resolved when the modeling module is imported.
     require_flash_linear_attention()
+
+    # fla's GatedDeltaNet backward kernel needs 73728 bytes of shared
+    # memory per block at the default chunk_size 64 -- over the T4's
+    # 65536-byte limit -- so sft-training v13 died on the first
+    # backward with OutOfResources (Dec 12, 2026). chunk_size 32 is a
+    # supported fla value and quarters the requirement (20480 bytes);
+    # same math, different tiling. Must run before the model is loaded
+    # (the kernel is resolved when the modeling module is imported).
+    force_gdn_chunk_size_32()
 
     # The fused head scores on the LM head's device (cuda:1 under
     # device_map="auto") while the Trainer's loss accumulator is on

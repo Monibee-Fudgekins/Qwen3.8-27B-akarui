@@ -114,12 +114,44 @@ path is known to stall step 1, so training without fla is a wasted
 run. No optimizer or gradient-checkpointing change: the 8-bit AdamW
 step's per-parameter ``sync_gpu`` waits on queued work, it does not
 create it, and ``clip_grad_norm_`` is verified multi-device-safe.
+
+The fla fix proved itself and then hit the next wall: sft-training
+v13 (Dec 12, 2026) failed after 24m13s with ``OutOfResources shared
+memory Required 73728 Hardware limit 65536 in fla backward Triton
+kernel`` -- 0 steps, no loss. The markers prove fla installed and
+resolved ("fla chunk_gated_delta_rule active: flash-linear-attention
+0.6.1", compute_loss #1 tokens=(1,1221), backward MB#1 start) and the
+forward passed; the first backward could not launch. The mechanism,
+measured by compiling the real fla 0.6.1 kernels for sm75 headlessly
+(see ``probe_smem.py``): the backward kernel
+``chunk_gated_delta_rule_bwd_kernel_wy_dqkg`` needs 73728 bytes of
+shared memory at chunk_size 64 with BK=16 -- exactly the error number
+-- and 81920 with BK=32, for every autotune config (warps/stages do
+not matter), while the T4 allows 65536. The other backward kernels
+fit: ``chunk_bwd_kernel_dv_local`` 24576, the dhu kernel 24576. The
+72 KB is the [BT, BT] fp32 tiles (b_A, b_dA, b_ds, b_g_diff) plus the
+dot-operand staging, and it scales as BT squared: at chunk_size 32
+the dqkg kernel needs 20480 bytes (BK=16) / 24576 (BK=32), dv_local
+8192, dhu 10240-12288 (see ``probe_smem_bt32.py``). No autotune knob
+can fix it -- fla's ``check_shared_mem`` already picks the smallest
+BK/BV lists on sm75 ([16, 32]) and every config still exceeds the
+limit; the autotuner cannot prune its way out because all configs
+fail. The fix is to force chunk_size 32 (a supported fla value: 16,
+32, 64; same GDN math, different tiling; no training-dynamics change)
+-- see ``force_gdn_chunk_size_32`` below. A different fla version was
+not used: 0.6.1 is current and the [BT, BT] structure is the
+algorithm's, not a version quirk; the HF ``kernels`` package was not
+used either (it needs an opt-in the model code does not make, and its
+sm75 fit is unverified). The pure-torch reference stays unviable
+(~35 min per optimizer step).
 """
 
 from __future__ import annotations
 
 import functools
 import importlib
+import inspect
+import sys
 
 import torch
 from transformers import TrainerCallback
@@ -274,6 +306,112 @@ def require_flash_linear_attention() -> None:
     print(
         "[akarui] fla chunk_gated_delta_rule active: "
         f"flash-linear-attention {getattr(fla, '__version__', 'unknown')}",
+        flush=True,
+    )
+
+
+def force_gdn_chunk_size_32() -> None:
+    """Force fla's GatedDeltaNet chunk_size to 32 so its backward fits a T4.
+
+    fla 0.6.1's backward kernel ``chunk_gated_delta_rule_bwd_kernel_wy_dqkg``
+    needs 73728 bytes of shared memory per block at the default chunk_size
+    64 (measured by compiling the real kernel for sm75; every autotune
+    config exceeds the T4's 65536-byte limit), so sft-training v13 died
+    on the first backward with ``OutOfResources`` before any loss was
+    logged. The requirement scales as chunk_size squared (the [BT, BT]
+    fp32 tiles); at chunk_size 32 the same kernel needs 20480 bytes
+    (BK=16) -- comfortably under the limit -- and the other backward
+    kernels need 8192-12288 bytes (see ``probe_smem_bt32.py``).
+    chunk_size 32 is a supported fla value (16, 32, 64); the GDN math
+    is exact for any of them, so only the tiling changes and training
+    dynamics are unchanged. The forward kernels ran at chunk_size 64,
+    so they also fit at 32 (all their tiles shrink with BT).
+
+    The model code never passes chunk_size, so fla's default 64 applies,
+    and the value cannot be passed through transformers' decorated
+    function: its decorator filters kwargs to the implementation's
+    signature parameters, and fla takes chunk_size only via ``**kwargs``.
+    The injection point is therefore fla's function itself, wrapped
+    before the modeling module is first imported -- transformers'
+    decorator resolves the kernel at decoration time (modeling-module
+    import, during model load), so this must run before
+    ``load_base_model`` (it does: the call sites sit next to
+    ``require_flash_linear_attention``). If the modeling module is
+    already imported, the decorator has already bound the original
+    function, so the module attribute is patched instead (the wrapper
+    then calls fla directly, bypassing the decorator's HF-kernels /
+    torch-export / packed-sequence guards, none of which apply in
+    training: no ``use_kernels`` opt-in, no export, ``cu_seqlens`` is
+    None).
+
+    Idempotent; fails fast with :class:`RuntimeError` if fla is not
+    importable or the patch cannot be installed. The recurrent
+    (seq_len == 1) path is generation-only and has no chunk_size, so
+    it is left alone.
+    """
+    if getattr(force_gdn_chunk_size_32, "_akarui_installed", False):
+        return
+    try:
+        import fla.ops.gated_delta_rule as _gdn_mod
+        from fla.ops.gated_delta_rule.chunk import (
+            chunk_gated_delta_rule as _fla_gdn,
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            "flash-linear-attention is required to train Qwen3_5 on "
+            "this hardware (see require_flash_linear_attention); the "
+            "chunk_size-32 patch cannot be installed without it."
+        ) from exc
+    if not _fla_gdn.__module__.startswith("fla."):
+        raise RuntimeError(
+            "flash-linear-attention resolved to an unexpected module "
+            f"({_fla_gdn.__module__}); refusing to patch a kernel "
+            "that is not fla's fused implementation."
+        )
+    _applicable = tuple(inspect.signature(_fla_gdn).parameters)
+
+    @functools.wraps(_fla_gdn)
+    def _chunk_size_32(*args, **kwargs):
+        # Mirror the decorator's kwargs filter, then force chunk_size.
+        kwargs = {k: v for k, v in kwargs.items() if k in _applicable}
+        kwargs["chunk_size"] = 32
+        return _fla_gdn(*args, **kwargs)
+
+    _chunk_size_32._akarui_chunk_size_32 = True
+    modeling_mod_name = "transformers.models.qwen3_5.modeling_qwen3_5"
+    if modeling_mod_name in sys.modules:
+        # Decorator already resolved the original function at import
+        # time; patch the module attribute the attention code calls.
+        modeling_mod = sys.modules[modeling_mod_name]
+        if getattr(
+            modeling_mod.torch_chunk_gated_delta_rule,
+            "_akarui_chunk_size_32",
+            False,
+        ):
+            force_gdn_chunk_size_32._akarui_installed = True
+            return
+        modeling_mod.torch_chunk_gated_delta_rule = _chunk_size_32
+    else:
+        # Patch fla's function so the decorator resolves the wrapper
+        # when the modeling module is first imported (during model
+        # load). Patch both the package attribute the decorator reads
+        # and the defining submodule, so either resolution path sees it.
+        if getattr(
+            _gdn_mod.chunk_gated_delta_rule, "_akarui_chunk_size_32", False
+        ):
+            force_gdn_chunk_size_32._akarui_installed = True
+            return
+        _gdn_mod.chunk_gated_delta_rule = _chunk_size_32
+        try:
+            import fla.ops.gated_delta_rule.chunk as _gdn_chunk_mod
+
+            _gdn_chunk_mod.chunk_gated_delta_rule = _chunk_size_32
+        except Exception:
+            pass
+    force_gdn_chunk_size_32._akarui_installed = True
+    print(
+        "[akarui] GDN chunk_size forced to 32 "
+        "(fla dqkg backward smem 73728 -> 20480 bytes; T4 limit 65536)",
         flush=True,
     )
 
