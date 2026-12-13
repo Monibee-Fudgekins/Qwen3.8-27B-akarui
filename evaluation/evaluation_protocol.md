@@ -34,7 +34,9 @@ probes with the same generation callable.
   and the eval kernel never submits to the leaderboard. Each
   competition's *train* file is split 80/20 (seed 42) into a local
   train/val split; the generated solution fits on the local train
-  part and predicts the local val part. Time series
+  part and predicts the local val part. The solution is given the
+  val rows without the target column; the true values are kept
+  outside its working directory and used only by the scorer. Time series
   (`store-sales-...`, `bike-sharing-demand`) split
   chronologically (last 20% is val); the rest use a deterministic
   hash-based split, stratified by target for classification.

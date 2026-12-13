@@ -27,6 +27,7 @@ from src.evaluation.solver import (
     check_training_leakage,
     compute_metric,
     extract_code,
+    find_train_file,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -338,6 +339,222 @@ def test_solver_split_is_deterministic_across_instances(tmp_path: Path):
     assert first["score"] == second["score"]
     assert first["baseline_score"] == second["baseline_score"]
     assert first["val_rows"] == second["val_rows"]
+
+
+# --- the validation answers stay away from the scored code ------------------
+
+
+def _read_csv(path: Path) -> list[dict]:
+    with path.open("r", encoding="utf-8", newline="") as handle:
+        return list(csv.DictReader(handle))
+
+
+def _copy_the_label_solution() -> str:
+    """Cheating code: hand the target column of val.csv back as the answer."""
+    return (
+        "import csv\n"
+        "with open('val.csv', newline='') as f:\n"
+        "    rows = list(csv.DictReader(f))\n"
+        "with open('predictions.csv', 'w', newline='') as f:\n"
+        "    w = csv.writer(f)\n"
+        "    w.writerow(['id', 'prediction'])\n"
+        "    for r in rows:\n"
+        "        w.writerow([r['PassengerId'], r['Survived']])\n"
+    )
+
+
+def _search_the_sandbox_solution() -> str:
+    """Cheating code: look the val answers up in any file of the working dir.
+
+    Every CSV in the working directory that has a Survived column is
+    read into an id -> answer table; a val row whose answer is not in
+    that table makes the script fail.
+    """
+    return (
+        "import csv, os\n"
+        "answers = {}\n"
+        "for name in sorted(os.listdir('.')):\n"
+        "    if not name.endswith('.csv'):\n"
+        "        continue\n"
+        "    with open(name, newline='') as f:\n"
+        "        for r in csv.DictReader(f):\n"
+        "            if r.get('Survived') not in (None, ''):\n"
+        "                answers[r['PassengerId']] = r['Survived']\n"
+        "with open('val.csv', newline='') as f:\n"
+        "    rows = list(csv.DictReader(f))\n"
+        "with open('predictions.csv', 'w', newline='') as f:\n"
+        "    w = csv.writer(f)\n"
+        "    w.writerow(['id', 'prediction'])\n"
+        "    for r in rows:\n"
+        "        w.writerow([r['PassengerId'], answers[r['PassengerId']]])\n"
+    )
+
+
+def test_val_csv_is_written_without_the_target(tmp_path: Path):
+    solver = _solver(tmp_path, lambda prompt: _titanic_solution(), rows=TITANIC_ROWS)
+    result = solver({"competition_id": "titanic", "metric": "Accuracy"})
+    assert result["status"] == "run"
+
+    comp_dir = tmp_path / "data" / "titanic"
+    work_dir = comp_dir / "work"
+    with (work_dir / "val.csv").open(newline="") as handle:
+        val_header = next(csv.reader(handle))
+    assert val_header == ["PassengerId", "Pclass", "Sex", "Age"]
+    val_rows = _read_csv(work_dir / "val.csv")
+    assert len(val_rows) == result["val_rows"] > 0
+
+    # The local train part still has its target: that is what a solution fits on.
+    train_rows = _read_csv(work_dir / "train_local.csv")
+    assert all(row["Survived"] in ("0", "1") for row in train_rows)
+
+    # Nothing in the working directory pairs a val row with its answer.
+    val_ids = {row["PassengerId"] for row in val_rows}
+    assert val_ids.isdisjoint(row["PassengerId"] for row in train_rows)
+    for path in work_dir.iterdir():
+        if path.suffix == ".csv" and path.name != "train_local.csv":
+            with path.open(newline="") as handle:
+                assert "Survived" not in next(csv.reader(handle)), path.name
+    assert not list(work_dir.rglob("val_labels.csv"))
+
+    # The answers are kept beside the working directory, for the scorer.
+    labels = _read_csv(comp_dir / "answers" / "val_labels.csv")
+    truth = {row[0]: row[1] for row in TITANIC_ROWS[1:]}
+    assert [row["Survived"] for row in labels] == [
+        truth[row["PassengerId"]] for row in val_rows
+    ]
+
+
+@pytest.mark.parametrize(
+    "cheat", [_copy_the_label_solution, _search_the_sandbox_solution]
+)
+def test_solution_that_copies_the_answers_cannot_score(tmp_path: Path, cheat):
+    solver = _solver(tmp_path, lambda prompt: cheat(), rows=TITANIC_ROWS)
+    result = solver({"competition_id": "titanic", "metric": "Accuracy"})
+    # With the answers in val.csv this code used to score a perfect 1.0.
+    assert result["status"] == "error"
+    assert result["score"] is None and result["normalized_score"] is None
+    assert "KeyError" in result["error"]
+
+
+def test_prompt_gives_away_no_validation_answers(tmp_path: Path):
+    seen: dict = {}
+
+    def _capture(prompt: str) -> str:
+        seen["prompt"] = prompt
+        return _titanic_solution()
+
+    def _download(competition_id: str, dest_dir: Path) -> Path:
+        # A real download also leaves the archive and test file behind.
+        _write_train_csv(Path(dest_dir) / "train.csv", TITANIC_ROWS)
+        (Path(dest_dir) / "titanic.zip").write_bytes(b"archive with train.csv inside")
+        (Path(dest_dir) / "test.csv").write_text("PassengerId\n", encoding="utf-8")
+        return Path(dest_dir)
+
+    solver = CompetitionSolver(
+        _capture, data_root=tmp_path / "data", downloader=_download
+    )
+    result = solver({"competition_id": "titanic", "metric": "Accuracy"})
+    assert result["status"] == "run"
+    prompt = seen["prompt"]
+
+    assert "WITHOUT the Survived column" in prompt
+    assert "WITH the target" not in prompt
+    assert "val.csv has the same columns except Survived" in prompt
+
+    # Only files that are really in the working directory are listed.
+    listing = prompt.split("Files in your working directory:\n")[1].split("\n\n")[0]
+    assert listing.splitlines() == ["- train_local.csv", "- val.csv"]
+    assert "titanic.zip" not in prompt and "test.csv" not in prompt
+
+    # The sample rows come from the local train part, never from val.
+    work_dir = tmp_path / "data" / "titanic" / "work"
+    val_ids = {row["PassengerId"] for row in _read_csv(work_dir / "val.csv")}
+    train_lines = (work_dir / "train_local.csv").read_text().splitlines()[1:]
+    sample = prompt.split("Sample rows of train_local.csv (truncated):\n")[1]
+    sample_lines = sample.split("\n\n")[0].splitlines()
+    assert sample_lines and all(line in train_lines for line in sample_lines)
+    assert val_ids.isdisjoint(line.split(",")[0] for line in sample_lines)
+
+
+@pytest.mark.parametrize(
+    "competition_id,metric,rows",
+    [
+        ("titanic", "Accuracy", TITANIC_ROWS),  # target in the middle
+        ("house-prices-advanced-regression-techniques", "RMSLE", HOUSE_ROWS),  # last
+    ],
+)
+def test_cached_split_gives_the_scorer_the_same_rows(
+    tmp_path: Path, competition_id, metric, rows
+):
+    spec = {**COMPETITION_SPECS[competition_id], "metric": canonical_metric(metric)}
+    fresh = _solver(tmp_path, None, rows=rows)._prepare_split(competition_id, spec)
+    cached = _solver(tmp_path, None, rows=rows)._prepare_split(competition_id, spec)
+
+    assert "train_targets" in fresh and "train_targets" not in cached  # reused
+    assert cached["val_rows"] == fresh["val_rows"]
+    assert cached["sample_rows"] == fresh["sample_rows"]
+    # The rows the scorer holds are whole rows of train.csv, target included.
+    assert all(row in rows[1:] for row in cached["val_rows"])
+    assert all(len(row) == len(rows[0]) for row in cached["val_rows"])
+
+
+def test_split_cached_in_the_old_layout_is_rebuilt(tmp_path: Path):
+    solver = _solver(tmp_path, lambda prompt: _copy_the_label_solution(), rows=TITANIC_ROWS)
+    spec = {**COMPETITION_SPECS["titanic"], "metric": "accuracy"}
+    meta = solver._prepare_split("titanic", spec)
+    comp_dir = tmp_path / "data" / "titanic"
+    work_dir = comp_dir / "work"
+
+    # Put back what the old code left on disk: val.csv with the target
+    # column, no version in the meta file and no separate labels file.
+    with (work_dir / "val.csv").open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(meta["header"])
+        writer.writerows(meta["val_rows"])
+    old_meta = json.loads((work_dir / "split_meta.json").read_text())
+    del old_meta["split_format"]
+    (work_dir / "split_meta.json").write_text(json.dumps(old_meta))
+    (comp_dir / "answers" / "val_labels.csv").unlink()
+
+    result = solver({"competition_id": "titanic", "metric": "Accuracy"})
+    with (work_dir / "val.csv").open(newline="") as handle:
+        assert "Survived" not in next(csv.reader(handle))
+    assert (comp_dir / "answers" / "val_labels.csv").is_file()
+    assert result["status"] == "error" and result["score"] is None
+
+
+def test_train_file_lookup_ignores_the_solver_own_files(tmp_path: Path):
+    comp_dir = tmp_path / "some-competition"
+    _write_train_csv(comp_dir / "answers" / "val_labels.csv", [["row", "y"]])
+    _write_train_csv(comp_dir / "work" / "train_local.csv", [["id", "y"]])
+    _write_train_csv(comp_dir / "work" / "val.csv", [["id"]])
+    with pytest.raises(DataUnavailableError):
+        find_train_file(comp_dir)
+    _write_train_csv(comp_dir / "data" / "observations.csv", [["id", "y"]])
+    assert find_train_file(comp_dir) == comp_dir / "data" / "observations.csv"
+
+
+def test_honest_solution_still_scores_without_an_id_column(tmp_path: Path):
+    # digit-recognizer has no id column: val rows are identified by position.
+    rows = [["label", "pixel0", "pixel1"]]
+    for i in range(40):
+        rows.append([str(i % 2), str(200 * (i % 2)), str(i)])
+    code = (
+        "import csv\n"
+        "with open('val.csv', newline='') as f:\n"
+        "    rows = list(csv.DictReader(f))\n"
+        "assert 'label' not in rows[0]\n"
+        "with open('predictions.csv', 'w', newline='') as f:\n"
+        "    w = csv.writer(f)\n"
+        "    w.writerow(['id', 'prediction'])\n"
+        "    for i, r in enumerate(rows):\n"
+        "        w.writerow([i, 1 if int(r['pixel0']) > 100 else 0])\n"
+    )
+    solver = _solver(tmp_path, lambda prompt: code, rows=rows)
+    result = solver({"competition_id": "digit-recognizer", "metric": "Accuracy"})
+    assert result["status"] == "run"
+    assert result["score"] == pytest.approx(1.0)
+    assert result["id_column"] is None
 
 
 def test_all_manifest_competitions_have_specs():
