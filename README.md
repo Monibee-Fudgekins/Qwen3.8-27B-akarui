@@ -197,6 +197,12 @@ scheduled run trains and evaluates a candidate, and a candidate is
 promoted only when it beats the current reference. A manual
 dispatch always runs the mode it is given.
 
+The training file grows on its own: `weekly-data.yml` (Tuesdays
+08:00 UTC, the day before training) generates new synthetic tasks,
+runs and scores a solution for each in the sandbox, and appends the
+rows that pass to `data/train.jsonl` as a new dataset version. See
+[`data/README.md`](data/README.md#weekly-rows).
+
 ### Kaggle kernel packaging
 
 The training notebook runs on Kaggle from a self-contained kernel

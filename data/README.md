@@ -91,3 +91,55 @@ Dataset hashes are computed with
    under `data/manifests/`.
 5. Verify the held-out benchmark competitions are absent from the
    new version before any training run uses it.
+
+## Weekly rows
+
+`data/train.jsonl` grows every week without anyone collecting data by
+hand. The workflow `.github/workflows/weekly-data.yml` runs on Tuesday
+08:00 UTC, the day before the weekly training trigger, in two jobs:
+
+1. **Generate** (`scripts/weekly_data.py generate`). Builds this ISO
+   week's synthetic tabular tasks (`src/data/synthetic_tasks.py`,
+   seeded by week and index, so a week can be regenerated exactly).
+   Each task goes through the benchmark solver's own code: the same
+   80/20 split, and the same prompt builder (`build_prompt`) the model
+   is scored with, so a row's `task_description` is a real benchmark
+   prompt. A solution script is written from a committed template
+   (`src/data/solution_templates.py`: linear baseline, tree ensemble,
+   gradient boosting, cross-validated model choice, small grid search,
+   blend), **run for real** in the executor sandbox and scored with the
+   solver's scorer. A row is kept only when the submission is valid and
+   beats the trivial reference predictor by 5%. This job has a
+   read-only token and no secrets.
+2. **Check and add** (`scripts/weekly_data.py merge`). Executes
+   nothing. Checks every row (trajectory rules, synthetic task id, no
+   held-out competition named anywhere, internal provenance, code that
+   parses and imports only numpy, pandas and scikit-learn, a measured
+   score, length), drops rows that repeat a task or a solution already
+   in the file, appends the rest and commits. One bad row and nothing
+   is committed. Existing lines are never rewritten.
+
+Every merge that adds rows writes the next dataset version: the
+manifest `data/manifests/vN.json` (previous sources plus this week's
+batch, record counts, SHA-256 of the file), the build manifest
+`vN-build.json`, and the `dataset.version` line in `configs/base.yaml`,
+so each training run records exactly which data it saw.
+
+Defaults: 60 tasks a week, and the file stops growing at 600 rows
+(one SFT run reads 360 examples). Both are arguments of the script.
+
+These rows are **internally generated**: no dataset is downloaded and
+no competition data is used. They are released under the repository
+license (Apache-2.0) and say so in `dataset_provenance`.
+
+To run it by hand:
+
+```bash
+pip install "pandas~=2.3.0" "scikit-learn~=1.9.1"
+python scripts/weekly_data.py generate --count 60 --out out/new_rows.jsonl
+python scripts/weekly_data.py merge --new out/new_rows.jsonl --dry-run
+```
+
+What this does not show: that more rows raise the benchmark score.
+Only a finished training and evaluation cycle on Kaggle measures that,
+and the promotion gate still decides whether a candidate is kept.
