@@ -22,6 +22,11 @@ kernel status ONCE and either advances the cycle or exits quietly:
     phase=training/eval + still running -> action=none, exit 0.
     no state / phase idle|done|failed   -> action=none, exit 0.
 
+``--mark-failed REASON`` skips the kernel check and closes the current
+cycle as failed (commit state phase=failed). The check workflow uses
+it when a base-model eval completed but produced no recordable score,
+so the cycle does not stay at phase=eval forever.
+
 It never waits on a kernel and never re-dispatches a cycle. A failed
 eval trigger (push refused for a non-quota reason, packaging refused)
 leaves the state untouched and exits 1, so the next check retries the
@@ -206,6 +211,34 @@ def _fail_kernel(
     return "failed", state
 
 
+def mark_failed(state_path: Path, repo_root: Path, failure: str) -> dict:
+    """Close the current cycle as failed and commit the state.
+
+    Used by the check workflow when a kernel completed but its result
+    could not be recorded (a base-model eval with no measured score).
+    Leaving such a cycle at phase=eval would repeat the same failure
+    on every check and make the weekly guard skip new dispatches.
+
+    Raises:
+        ValueError: When there is no state file, the file is not valid
+            JSON, or *failure* is empty.
+        RuntimeError: When the git commit or push fails.
+    """
+    if not failure.strip():
+        raise ValueError("a failure reason is required to close a cycle")
+    state = load_state(state_path)
+    if state is None:
+        raise ValueError(f"no cycle state file at {state_path}")
+    state["phase"] = "failed"
+    state["failure"] = failure.strip()
+    save_state(state_path, state)
+    git_commit_file(
+        repo_root, state_path, "chore: akarui cycle failed (result not recorded)"
+    )
+    print(f"cycle marked failed: {state['failure']}")
+    return state
+
+
 def advance(state_path: Path, repo_root: Path) -> tuple[str, dict, str]:
     """Advance one step of the cycle.
 
@@ -316,10 +349,24 @@ def main(argv: list[str] | None = None) -> int:
         default=".",
         help="Repository root (default: current directory)",
     )
+    parser.add_argument(
+        "--mark-failed",
+        metavar="REASON",
+        default=None,
+        help="Do not check any kernel: close the current cycle as failed "
+        "with REASON and commit the state (no Kaggle call).",
+    )
     args = parser.parse_args(argv)
     repo_root = Path(args.repo_root).resolve()
     state_arg = Path(args.state)
     state_path = state_arg if state_arg.is_absolute() else repo_root / state_arg
+    if args.mark_failed is not None:
+        try:
+            mark_failed(state_path, repo_root, args.mark_failed)
+        except (RuntimeError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+        return 0
     action, state, reason = "failed", {}, REASON_INFRA
     try:
         # Configure Kaggle auth in THIS process, before any CLI call.

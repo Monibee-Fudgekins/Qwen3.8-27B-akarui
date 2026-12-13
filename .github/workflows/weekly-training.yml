@@ -3,6 +3,10 @@
 # This workflow does NOT train on GitHub-hosted runners and never loads
 # the 27B model there. It only STARTS a Kaggle cycle and records it:
 #
+#   0. Resolve the cycle mode (scripts/cycle_start.py resolve-mode).
+#      A manual dispatch runs the mode it was given. A scheduled run
+#      runs in base mode while neither a measured baseline nor a
+#      measured champion exists, and in candidate mode once one does.
 #   1. Trigger the SFT training kernel (Wed 08:00 UTC, or dispatch) in
 #      candidate mode, or the eval kernel in base mode. The trigger
 #      submits the kernel and confirms it started (queued/running) --
@@ -17,8 +21,11 @@
 #
 # A weekly-quota refusal records skipped_quota and ends the cycle
 # (state phase=idle). No promotion can pass until
-# evaluation/baseline_results.json holds a MEASURED base-model score
-# (measure it first with a dispatch in 'base' mode).
+# evaluation/baseline_results.json holds a MEASURED base-model score.
+# The scheduled run measures it by itself: until the baseline is
+# measured, each scheduled run is a base-mode run (no training that
+# week), and the first scheduled run after it is recorded trains a
+# candidate. A dispatch in 'base' mode still measures it on demand.
 #
 # The manual publish path (.github/workflows/publish-model.yml, with
 # its confirm_gates_passed approval) is unchanged and is not used here.
@@ -127,8 +134,15 @@ jobs:
               f.write(f"active={active}\n")
           EOF
 
+      # Decide the mode once; every later step reads this output, never
+      # the raw dispatch input (which is empty on a scheduled run).
+      # Reads only the committed reference files -- no Kaggle call.
+      - name: Resolve cycle mode
+        id: mode
+        run: python scripts/cycle_start.py resolve-mode --event "${{ github.event_name }}" --requested "${{ inputs.mode }}"
+
       - name: Trigger Kaggle training
-        if: ${{ inputs.mode != 'base' && steps.guard.outputs.active != 'true' }}
+        if: ${{ steps.mode.outputs.mode != 'base' && steps.guard.outputs.active != 'true' }}
         run: python scripts/trigger_kaggle.py --run-record output/kaggle-run.json --submit-only
         env:
           KAGGLE_TOKEN: ${{ secrets.KAGGLE_TOKEN }}
@@ -153,17 +167,19 @@ jobs:
           EOF
 
       - name: Package and trigger eval kernel
-        if: ${{ inputs.mode == 'base' && steps.training.outputs.skipped != 'true' && steps.guard.outputs.active != 'true' }}
+        if: ${{ steps.mode.outputs.mode == 'base' && steps.training.outputs.skipped != 'true' && steps.guard.outputs.active != 'true' }}
         run: |
-          MODE="${{ inputs.mode || 'candidate' }}"
+          MODE="${{ steps.mode.outputs.mode }}"
           if [ "$MODE" = "base" ]; then KERNEL="$EVAL_BASELINE_KERNEL"; else KERNEL="$EVAL_CANDIDATE_KERNEL"; fi
           python scripts/package_eval_kernel.py --mode "$MODE" --out kernels/eval
           python scripts/trigger_kaggle.py --notebook-dir kernels/eval --kernel "$KERNEL" --run-record output/kaggle-eval-run.json --submit-only
         env:
           KAGGLE_TOKEN: ${{ secrets.KAGGLE_TOKEN }}
 
+      # diagnose_kernel_push.py re-attempts the push, so it only runs
+      # once the mode is resolved (a failed resolve pushed nothing).
       - name: Diagnose failed kernel push
-        if: ${{ failure() }}
+        if: ${{ failure() && steps.mode.outcome == 'success' }}
         run: python scripts/diagnose_kernel_push.py --notebook-dir kernels/eval
         env:
           KAGGLE_TOKEN: ${{ secrets.KAGGLE_TOKEN }}
@@ -171,37 +187,14 @@ jobs:
       # Record the cycle state for the check workflow. Candidate mode:
       # phase=training (the check triggers the eval kernel when training
       # completes). Base mode: phase=eval (the eval kernel was just
-      # triggered here). Quota skip: phase=idle. When the guard found an
-      # active cycle, this step is skipped so the active state is kept.
+      # triggered here). Quota skip of the kernel this mode triggers
+      # (training in candidate mode, eval in base mode): phase=idle.
+      # When the guard found an active cycle, this step is skipped so
+      # the active state is kept.
       - name: Write cycle state
         id: state
         if: ${{ steps.guard.outputs.active != 'true' }}
-        run: |
-          python - <<'EOF'
-          import json
-          from datetime import datetime, timezone
-          from pathlib import Path
-          mode = "${{ inputs.mode || 'candidate' }}"
-          skipped = "${{ steps.training.outputs.skipped }}" == "true"
-          now = datetime.now(timezone.utc).isoformat()
-          if skipped:
-              state = {"cycle": now[:10], "mode": mode, "phase": "idle",
-                       "reason": "skipped_quota", "dispatched_at": now, "updated_at": now}
-          elif mode == "base":
-              state = {"cycle": now[:10], "mode": mode, "phase": "eval",
-                       "train_kernel": "monibeefudgekins/akarui-sft-training",
-                       "eval_kernel": "monibeefudgekins/akarui-eval-baseline",
-                       "dispatched_at": now, "updated_at": now}
-          else:
-              state = {"cycle": now[:10], "mode": mode, "phase": "training",
-                       "train_kernel": "monibeefudgekins/akarui-sft-training",
-                       "eval_kernel": "monibeefudgekins/akarui-eval-candidate",
-                       "dispatched_at": now, "updated_at": now}
-          path = Path("evaluation/akarui-cycle.json")
-          path.parent.mkdir(parents=True, exist_ok=True)
-          path.write_text(json.dumps(state, indent=2) + "\n")
-          print(f"cycle state written: phase={state['phase']} mode={mode}")
-          EOF
+        run: python scripts/cycle_start.py write-state --mode "${{ steps.mode.outputs.mode }}"
 
       - name: Commit cycle state
         if: ${{ steps.guard.outputs.active != 'true' }}
@@ -209,5 +202,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add evaluation/akarui-cycle.json
-          git diff --cached --quiet || git commit -m "chore: akarui cycle started $(date -u +%Y-%m-%d) (${{ inputs.mode || 'candidate' }})"
+          git diff --cached --quiet || git commit -m "chore: akarui cycle started $(date -u +%Y-%m-%d) (${{ steps.mode.outputs.mode }})"
           git push
