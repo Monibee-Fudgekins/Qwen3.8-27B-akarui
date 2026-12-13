@@ -82,6 +82,38 @@ are counted. The fix is to shrink the tile, not the model: setting
 transient (~1.2 GB at seq 4096) with bit-identical log-probs and grads
 (verified in the venv). Same math, same loss, same placement -- the loss
 is still computed on cuda:0, so no copy node returns.
+
+The chunk-size fix proved itself and then hit the next wall:
+sft-training v12 (Dec 12, 2026) ran on Kaggle's T4 x2, printed the
+chunk-size, placement and compute_loss #1-#4 markers, fired the
+"grad reached moved loss" hook once -- and then sat silent for ~49
+minutes with 0/600 steps, no loss, no OOM, no error, before being
+killed. Per the ladder above, calls 1-4 with no call 5 means the hang
+is inside the first optimizer step: all four micro-batch forwards
+completed and the backward started, but step 1 never finished. The
+mechanism, read from the real trl 1.19.0 / transformers 5.24.1 /
+accelerate 1.16.0 / bitsandbytes 0.50.2 code in the venv (see
+``notes.md``): the model is Qwen3_5, whose 48 of 64 layers are
+GatedDeltaNet (linear attention). transformers 5.24.1 has no
+flash-linear-attention installed, so its ``chunk_gated_delta_rule``
+falls back to the pure-torch reference implementation -- a Python
+scan over chunks with fp32 ``solve_triangular`` calls -- which the
+library itself warns is "much slower" than the fused kernel. Measured
+on CPU at the real shapes: ~2.5s forward, ~8.6s forward+backward per
+layer, i.e. ~410s per micro-batch for the GDN core alone, ~530s with
+gradient-checkpoint recompute, ~35 minutes for the four micro-batches
+of step 1 -- and the T4's fp32 path is no faster per op than the CPU
+for these launch-bound small ops, so the run was killed at 68 minutes
+before step 1 completed. Whether it was extreme slowness or a true
+deadlock cannot be distinguished from outside; the finer markers
+below discriminate on the next run. The fix is to install
+flash-linear-attention (``flash-linear-attention==0.6.1`` in both
+requirements files) so the decorator resolves to fla's fused Triton
+kernels, and to fail fast if fla is not importable -- the reference
+path is known to stall step 1, so training without fla is a wasted
+run. No optimizer or gradient-checkpointing change: the 8-bit AdamW
+step's per-parameter ``sync_gpu`` waits on queued work, it does not
+create it, and ``clip_grad_norm_`` is verified multi-device-safe.
 """
 
 from __future__ import annotations
@@ -90,6 +122,7 @@ import functools
 import importlib
 
 import torch
+from transformers import TrainerCallback
 
 #: Vocabulary width of one chunked-logprob tile. trl's default is 32768;
 #: the torch-path backward allocates ~7-9 fp32 [n, chunk] tiles per
@@ -188,6 +221,59 @@ def force_fp32_fused_lm_head() -> None:
     print(
         f"[akarui] chunked logprob chunk_size: {_old_chunk_size} -> "
         f"{_CHUNKED_LOGPROB_CHUNK_SIZE}",
+        flush=True,
+    )
+
+
+def require_flash_linear_attention() -> None:
+    """Fail fast unless flash-linear-attention is installed and resolvable.
+
+    Qwen3_5's 48 GatedDeltaNet layers are computed by transformers'
+    ``torch_chunk_gated_delta_rule``, decorated with
+    ``use_kernel_func_from_hub_with_fallback("chunk_gated_delta_rule",
+    "fla")``. The decorator resolves, in order: the HF Hub ``kernels``
+    package (only with ``use_kernels=True`` -- the model code does not
+    opt in, so this stays inactive), the ``fla`` package, and finally
+    the pure-torch reference implementation with a "much slower"
+    warning. Without fla the reference runs: measured ~8.6s
+    forward+backward per layer at the real shapes on CPU, ~35 minutes
+    for the four micro-batches of optimizer step 1 -- and sft-training
+    v12 (Dec 12, 2026) was killed at 68 minutes with 0 steps, all four
+    micro-batch forwards done and the backward started. Training
+    without fla is a wasted run, so refuse to start.
+
+    Call after ``force_fp32_fused_lm_head()`` and before the model is
+    loaded: the decorator resolves the kernel at modeling-module
+    import time, which happens during model load, so importing fla here
+    guarantees the resolution finds it (verified in the venv: with fla
+    importable the decorated function binds fla's
+    ``chunk_gated_delta_rule``; without it, the reference). Raises
+    :class:`RuntimeError` if fla is not importable or does not expose
+    the kernel.
+    """
+    try:
+        import fla
+        from fla.ops.gated_delta_rule.chunk import (
+            chunk_gated_delta_rule as _fla_gdn,
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            "flash-linear-attention is required to train Qwen3_5 on "
+            "this hardware: without it transformers falls back to the "
+            "pure-torch GatedDeltaNet reference, which stalled "
+            "sft-training v12 inside the first optimizer step. "
+            "Install flash-linear-attention==0.6.1 (it is pinned in "
+            "requirements-kaggle.txt, which the notebook installs)."
+        ) from exc
+    if not _fla_gdn.__module__.startswith("fla."):
+        raise RuntimeError(
+            "flash-linear-attention resolved to an unexpected module "
+            f"({_fla_gdn.__module__}); refusing to train on a kernel "
+            "that is not fla's fused implementation."
+        )
+    print(
+        "[akarui] fla chunk_gated_delta_rule active: "
+        f"flash-linear-attention {getattr(fla, '__version__', 'unknown')}",
         flush=True,
     )
 
@@ -341,3 +427,129 @@ def force_loss_onto_trainer_device() -> None:
 
         _patched._akarui_loss_device_patched = True
         cls.compute_loss = _patched
+
+
+#: Diagnostic state for the backward wrapper's flush-markers (see
+#: ``arm_training_step_markers``). ``calls`` counts
+#: ``Accelerator.backward`` invocations (one per micro-batch);
+#: ``armed`` is set once the class-level patch is installed.
+_BACKWARD_MARKER = {"calls": 0, "armed": False}
+
+
+def arm_training_step_markers() -> None:
+    """Patch Accelerator.backward so the log brackets each micro-batch backward.
+
+    The v10/v11 ladder only narrows a hang to "inside optimizer step
+    1" (compute_loss calls 1-4 with no call 5). The next run needs the
+    phase inside step 1, so this wraps
+    ``accelerate.Accelerator.backward`` at class level (the same
+    patching pattern as the other fixes in this module) and prints a
+    start line before the original runs and a done line after it
+    returns -- "done" means the CPU has launched all of that
+    micro-batch's backward work; the GPU work itself is asynchronous
+    and may still be running. Together with the loss wrapper's
+    compute_loss markers and the callback below, the log then shows
+    exactly where a hang sits: no "backward MB#1 start" means the hang
+    is in the forward; a start with no done means the CPU is stuck
+    launching that micro-batch's backward; all four done with no
+    "pre-optimizer step" means the hang is in the clip; a
+    pre-optimizer line with no "optimizer step done" means the hang is
+    in the optimizer step itself.
+
+    Call once, after trl is imported and before the trainer is
+    constructed. Idempotent: a second call leaves the existing wrapper
+    in place. The wrapper adds no device syncs and no ``.item()``
+    calls -- the markers never slow the training path. Prints the
+    first four backward calls (the first optimizer step's
+    micro-batches) and then a heartbeat every 200 calls.
+    """
+    if _BACKWARD_MARKER["armed"]:
+        return
+    _BACKWARD_MARKER["armed"] = True
+    import accelerate
+
+    original = accelerate.Accelerator.backward
+    if getattr(original, "_akarui_backward_marked", False):
+        return
+
+    @functools.wraps(original)
+    def _marked(self, loss, **kwargs):
+        _BACKWARD_MARKER["calls"] += 1
+        n = _BACKWARD_MARKER["calls"]
+        if n <= 4 or n % 200 == 0:
+            print(f"[akarui] backward MB#{n} start", flush=True)
+        try:
+            result = original(self, loss, **kwargs)
+        except Exception:
+            if n <= 4 or n % 200 == 0:
+                print(f"[akarui] backward MB#{n} raised", flush=True)
+            raise
+        if n <= 4 or n % 200 == 0:
+            print(f"[akarui] backward MB#{n} done (CPU launch complete)", flush=True)
+        return result
+
+    _marked._akarui_backward_marked = True
+    accelerate.Accelerator.backward = _marked
+
+
+class StepMarkerCallback(TrainerCallback):
+    """Flush-markers that bracket the optimizer step from the log.
+
+    Added to the trainer's ``callbacks`` list alongside the runtime
+    guard callback. transformers' inner loop calls ``on_substep_end``
+    after each micro-batch's backward, then -- on the last micro-batch
+    of an optimizer step -- ``on_pre_optimizer_step`` (after the grad
+    clip), ``on_optimizer_step`` (after ``optimizer.step()``) and
+    ``on_step_end`` (after ``global_step`` is incremented). Printing
+    on each of those events for the first optimizer step brackets the
+    clip and the optimizer step itself without patching either: a
+    "substep #4 end" line with no "pre-optimizer step" line means the
+    hang is in the clip; a pre-optimizer line with no "optimizer step
+    done" line means the hang is in ``optimizer.step()``; an
+    "optimizer step done" line with no "optimizer step 1 complete"
+    line means the hang is in the scheduler/zero-grad bookkeeping.
+    After the first step the callback prints only a heartbeat on every
+    100th step, so it never clutters the log. The prints are plain
+    ``print(..., flush=True)`` with no device syncs and no ``.item()``
+    calls, so the markers never slow or stall the training path.
+    """
+
+    def __init__(self) -> None:
+        self._substeps = 0
+
+    def _first_step(self, state) -> bool:
+        try:
+            # global_step is the count of *completed* optimizer steps:
+            # it is 0 during step 1's micro-batches and 1 during step
+            # 2's, so <= 1 brackets the first two steps' pre-step
+            # events (step 2's lines are harmless extra bracketing).
+            return state.global_step <= 1
+        except Exception:  # noqa: BLE001 - markers must never break training
+            return True
+
+    def on_substep_end(self, args, state, control, **kwargs):
+        self._substeps += 1
+        n = self._substeps
+        if n <= 4 or n % 200 == 0:
+            print(
+                f"[akarui] substep #{n} end (micro-batch backward launched)",
+                flush=True,
+            )
+
+    def on_pre_optimizer_step(self, args, state, control, **kwargs):
+        if self._first_step(state) or state.global_step % 100 == 0:
+            print(
+                "[akarui] pre-optimizer step (clip done, optimizer about to step)",
+                flush=True,
+            )
+
+    def on_optimizer_step(self, args, state, control, **kwargs):
+        if self._first_step(state) or state.global_step % 100 == 0:
+            print("[akarui] optimizer step done", flush=True)
+
+    def on_step_end(self, args, state, control, **kwargs):
+        if self._first_step(state) or state.global_step % 100 == 0:
+            print(
+                f"[akarui] optimizer step {state.global_step} complete",
+                flush=True,
+            )

@@ -10,6 +10,8 @@ torchaudio~=2.11.1  # MUST match torch 2.15.0 CUDA 13.2: the PyPI 2.11.1 wheel i
 transformers~=5.24.1  # first release supporting model_type qwen3_5; 4.57 cannot load Qwen/Qwen3.8-27B (eval kernel v6 failed with KeyError 'qwen3_5')
 peft~=0.21.3
 trl~=1.19.0
+# flash-linear-attention is REQUIRED for Qwen3_5 (see fused_head.require_flash_linear_attention): without it transformers falls back to the pure-torch GatedDeltaNet reference, which stalled sft-training v12 inside the first optimizer step (Dec 12, 2026). fla's fused Triton kernels replace it. Pure-Python wheel (fla-core + einops); resolves cleanly against the pinned stack (pip dry-run, Dec 12).
+flash-linear-attention==0.6.1
 accelerate~=1.16.0  # >=1.12.0 required by trl 1.19.0 (was ~=1.10.0; pip ResolutionImpossible, sft-training v2 Dec 3)
 bitsandbytes~=0.50.2
 datasets~=5.2.0

@@ -122,7 +122,13 @@ def run_grpo(
     from datasets import Dataset
     from trl import GRPOConfig, GRPOTrainer
 
-    from .fused_head import force_fp32_fused_lm_head, force_loss_onto_trainer_device
+    from .fused_head import (
+        StepMarkerCallback,
+        arm_training_step_markers,
+        force_fp32_fused_lm_head,
+        force_loss_onto_trainer_device,
+        require_flash_linear_attention,
+    )
 
     # trl 1.19's fused LM head projects in bf16 and its backward uses
     # torch.addmm(out_dtype=float32), which cuBLAS only implements on
@@ -132,6 +138,14 @@ def run_grpo(
     # path. Same loss, slightly more precise logits.
     force_fp32_fused_lm_head()
 
+    # Qwen3_5's 48 GatedDeltaNet layers fall back to transformers'
+    # pure-torch reference implementation when flash-linear-attention
+    # is not installed, and that reference stalled sft-training v12
+    # inside the first optimizer step (Dec 12, 2026). Refuse to start
+    # without fla; the check runs before the model is loaded because
+    # the kernel is resolved when the modeling module is imported.
+    require_flash_linear_attention()
+
     # The fused head scores on the LM head's device (cuda:1 under
     # device_map="auto") while the Trainer's loss accumulator is on
     # cuda:0, so the returned loss must be moved onto the Trainer's
@@ -140,6 +154,14 @@ def run_grpo(
     # (LM head onto cuda:0); the wrapper stays as a safety net and
     # carries the flush-markers that locate any remaining hang.
     force_loss_onto_trainer_device()
+
+    # Arm the flush-markers that bracket each micro-batch backward
+    # and the optimizer step (see fused_head.StepMarkerCallback):
+    # the v12 ladder only narrows a hang to "inside step 1", and the
+    # next run needs the phase inside step 1. Class-level patch on
+    # Accelerator.backward plus a TrainerCallback; both are no-ops
+    # after the first step except for a heartbeat every 100 steps.
+    arm_training_step_markers()
 
     training = config_dict.get("training", {})
     output_dir = Path(output_dir)
@@ -217,6 +239,7 @@ def run_grpo(
     # Wall-clock callback: checked after every optimizer step (shared
     # implementation, see src/training/runtime_guard.py).
     guard_callback = runtime_guard_callback(guard, logger)
+    step_marker_callback = StepMarkerCallback()
 
     print("[akarui] building trainer ...", flush=True)
     trainer = GRPOTrainer(
@@ -226,7 +249,7 @@ def run_grpo(
         train_dataset=dataset,
         processing_class=tokenizer,
         peft_config=lora_config,
-        callbacks=[guard_callback],
+        callbacks=[guard_callback, step_marker_callback],
     )
     print("[akarui] starting trainer.train()", flush=True)
     trainer.train(resume_from_checkpoint=str(resume_from) if resume_from else None)
