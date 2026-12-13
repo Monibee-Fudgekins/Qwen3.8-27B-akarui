@@ -190,6 +190,65 @@ def test_every_template_parses_and_imports_only_allowed_modules():
     assert count == 7 * 2 * 2 * 6 * 4
 
 
+def _prepare_function(code: str):
+    """The ``prepare`` function of a rendered solution, ready to call.
+
+    Only the constants and ``prepare`` itself are taken from the script,
+    so this needs pandas but not scikit-learn.
+    """
+    import numpy as np
+    import pandas as pd
+
+    tree = ast.parse(code)
+    keep = []
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "prepare":
+            keep.append(node)
+        elif isinstance(node, ast.Assign):
+            try:
+                ast.literal_eval(node.value)
+            except ValueError:
+                continue
+            keep.append(node)
+    namespace = {"pd": pd, "np": np}
+    exec(compile(ast.Module(body=keep, type_ignores=[]), "<solution>", "exec"), namespace)
+    return namespace["prepare"]
+
+
+def test_every_template_drops_the_target_only_where_it_is_present():
+    # val.csv has no target column; a plain drop of it would raise KeyError.
+    for view in _views():
+        for strategy in STRATEGIES:
+            code = render_solution(view, strategy, random.Random(0)).code
+            assert 'errors="ignore"' in code.split("def prepare(df):")[1].split("\n")[1]
+
+
+@pytest.mark.parametrize("index", range(8))
+def test_template_prepare_accepts_val_csv_without_the_target(tmp_path, index):
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip("numpy")
+    from src.data.weekly_rows import _no_download, _task_view
+    from src.evaluation.solver import CompetitionSolver
+
+    task = build_task(WEEK, index)
+    task.write_csv(tmp_path / task.competition_id / "train.csv")
+    solver = CompetitionSolver(generate=None, data_root=tmp_path, downloader=_no_download)
+    meta = solver._prepare_split(task.competition_id, task.spec)
+    read_kwargs = {"dtype": {task.id_column: str}} if task.id_column else {}
+    train = pd.read_csv(meta["work_dir"] / "train_local.csv", **read_kwargs)
+    val = pd.read_csv(meta["work_dir"] / "val.csv", **read_kwargs)
+    assert task.target in train.columns and task.target not in val.columns
+
+    view = _task_view(task, meta)
+    for strategy in STRATEGIES:
+        code = render_solution(view, strategy, random.Random(0)).code
+        prepare = _prepare_function(code)
+        x_train, x_val = prepare(train), prepare(val)
+        assert list(x_val.columns) == list(x_train.columns)
+        assert task.target not in x_val.columns
+        assert len(x_val) == meta["n_val_rows"] == len(val)
+
+
 def test_unknown_strategy_is_refused():
     view = next(_views())
     with pytest.raises(ValueError):
@@ -588,6 +647,49 @@ def test_multiclass_and_no_id_tasks_run(tmp_path):
         for strategy in ("blend", "cv_select"):
             row, attempts = solve_task(task, tmp_path, strategies=[strategy])
             assert row is not None, attempts
+
+
+def test_weekly_row_cannot_be_built_from_copied_answers(tmp_path, monkeypatch):
+    """Standard library only, so this also runs where pandas is absent."""
+    from src.data import weekly_rows
+    from src.data.solution_templates import Solution
+
+    task = _find_task(lambda t: t.metric == "rmse" and t.id_column is not None)
+
+    def solution(prediction: str) -> str:
+        return (
+            "import csv\n"
+            "with open('val.csv', newline='') as f:\n"
+            "    rows = list(csv.DictReader(f))\n"
+            "with open('predictions.csv', 'w', newline='') as f:\n"
+            "    w = csv.writer(f)\n"
+            "    w.writerow(['id', 'prediction'])\n"
+            "    for r in rows:\n"
+            f"        w.writerow([r[{task.id_column!r}], {prediction}])\n"
+        )
+
+    codes = {
+        "linear": solution(f"r[{task.target!r}]"),  # copy the answer
+        "boost": solution("0.0"),  # honest, but no better than the reference
+    }
+    monkeypatch.setattr(
+        weekly_rows, "render_solution",
+        lambda view, strategy, rng: Solution(
+            strategy, "submission_workflows", codes[strategy], "x"
+        ),
+    )
+    row, attempts = weekly_rows.solve_task(task, tmp_path, strategies=["linear", "boost"])
+    assert row is None
+    # Copying the target used to give a perfect score and a kept row.
+    assert attempts[0]["score"] is None
+    assert "exit code 1" in attempts[0]["reason"] and "KeyError" in attempts[0]["reason"]
+    # The honest attempt is still measured against the held-back answers.
+    assert attempts[1]["score"] is not None and attempts[1]["score"] > 0
+    assert "does not beat" in attempts[1]["reason"]
+
+    work_dir = tmp_path / task.competition_id / "work"
+    with (work_dir / "val.csv").open(newline="") as handle:
+        assert task.target not in handle.readline().strip().split(",")
 
 
 @needs_sklearn

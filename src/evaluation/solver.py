@@ -16,7 +16,10 @@ Pipeline for one competition
    Instead the competition's *train* file is split into a fixed
    local train/val split (80/20, seed 42): the model-generated
    solution trains/fits on the local train part and predicts the
-   local val part, whose labels are known locally. Time-series
+   local val part. The val labels are known locally but are kept
+   from the solution: ``val.csv`` in its working directory has no
+   target column, and the true values sit in a labels file next to
+   the working directory, read only by the scorer. Time-series
    competitions use a chronological split (last 20% is val); the
    rest use a deterministic hash-based split, stratified by target
    for classification. The split is a property of (seed, row) only,
@@ -55,8 +58,15 @@ Pipeline for one competition
 Sandbox limitation (honest note)
 --------------------------------
 :class:`src.agent.executor.Executor` scrubs credentials from the
-child environment and confines the child's working directory, but
-it does NOT block network access: in the eval kernel the internet
+child environment and starts the child in its working directory,
+but the child runs as the same user with no filesystem isolation:
+code that deliberately opens a path outside the working directory
+(the downloaded ``train.csv`` one level up, or the val labels file
+beside it) can read it. The solver keeps the val answers out of the
+working directory and out of the prompt, so a solution that follows
+the stated contract never sees them; it cannot stop one that goes
+looking. The Executor also does NOT block network access: in the
+eval kernel the internet
 is on (the base weights are downloaded from Hugging Face), so
 generated code could in principle reach the network. The prompt
 forbids network/Kaggle-API use, the credentials are scrubbed so
@@ -371,6 +381,19 @@ def extract_code(generated_text: str) -> str:
     return code.strip() + "\n"
 
 
+#: Version of the on-disk split layout. Version 2 writes ``val.csv``
+#: without the target column and keeps the true values in
+#: :data:`VAL_LABELS_FILE`; a cached split of any other version is
+#: rebuilt, so an old ``val.csv`` that still holds the answers is
+#: never reused.
+SPLIT_FORMAT = 2
+
+#: Where the val answers live, relative to the competition directory.
+#: Deliberately NOT inside ``work/``, the directory generated code
+#: runs in.
+VAL_LABELS_FILE = Path("answers") / "val_labels.csv"
+
+
 # --- prompt -----------------------------------------------------------------
 
 
@@ -393,7 +416,10 @@ def build_prompt(
     the schema, the target/id columns, the metric, and the exact
     output contract (read ``train_local.csv`` / ``val.csv`` from
     the working directory, write ``predictions.csv`` with columns
-    ``id,prediction``). It forbids network and Kaggle-API use and
+    ``id,prediction``). ``val.csv`` is described as it is written:
+    without the target column. ``sample_rows`` must come from the
+    local train part, never from val, so the prompt carries no val
+    answers. It forbids network and Kaggle-API use and
     fixes seed 42. Nothing in the prompt depends on the model
     under test, so base and candidate runs get identical prompts
     for the same competition.
@@ -420,11 +446,14 @@ def build_prompt(
         + "".join(f"- {name}\n" for name in files)
         + f"\n- train_local.csv: {n_train_rows} training rows "
         f"(the local train split; fit only on this file).\n"
-        f"- val.csv: {n_val_rows} validation rows WITH the target "
-        f"column present. Predict the target for these rows.\n\n"
-        f"Schema of train_local.csv / val.csv:\n{schema_lines}\n\n"
+        f"- val.csv: {n_val_rows} validation rows WITHOUT the "
+        f"{target_column} column. Predict the target for these rows; "
+        f"the true values are held back and used only to score your "
+        f"predictions.\n\n"
+        f"Schema of train_local.csv (val.csv has the same columns "
+        f"except {target_column}):\n{schema_lines}\n\n"
         f"Target column: {target_column}. {id_line}\n\n"
-        f"Sample rows (truncated):\n{sample_rows}\n\n"
+        f"Sample rows of train_local.csv (truncated):\n{sample_rows}\n\n"
         f"Write a complete, runnable Python solution. Rules:\n"
         f"- Read train_local.csv and val.csv from the working "
         f"directory (relative paths only).\n"
@@ -435,13 +464,18 @@ def build_prompt(
         f"and scikit-learn. Set random_state=42 / seed 42 everywhere.\n"
         f"- Do NOT use the internet, the Kaggle API, or any "
         f"credentials. Do NOT read any file outside the working "
-        f"directory. Fit only on train_local.csv, never on val.csv "
-        f"labels beyond reading them to write predictions.\n"
+        f"directory. Fit only on train_local.csv; val.csv holds no "
+        f"target values and they must not be obtained any other way.\n"
         f"- The code must run with `python solution.py` and finish "
         f"quickly on the data given.\n\n"
         f"Reply with only the Python code in a single ```python "
         f"fenced block, nothing else."
     )
+
+
+def _without(values: list[str], index: int) -> list[str]:
+    """``values`` with the item at ``index`` left out."""
+    return values[:index] + values[index + 1:]
 
 
 # --- data access ------------------------------------------------------------
@@ -502,10 +536,20 @@ def find_train_file(data_dir: Path) -> Path:
     direct = data_dir / "train.csv"
     if direct.is_file():
         return direct
-    candidates = sorted(data_dir.rglob("train*.csv"))
+    # Files the solver wrote itself (the split in work/, the val
+    # labels in answers/) are never the competition's train file.
+    own = (data_dir / "work", data_dir / VAL_LABELS_FILE.parent)
+
+    def _downloaded(pattern: str) -> list[Path]:
+        return sorted(
+            path for path in data_dir.rglob(pattern)
+            if not any(folder in path.parents for folder in own)
+        )
+
+    candidates = _downloaded("train*.csv")
     if candidates:
         return candidates[0]
-    csvs = sorted(data_dir.rglob("*.csv"))
+    csvs = _downloaded("*.csv")
     if csvs:
         return csvs[0]
     raise DataUnavailableError(f"no CSV file found in {data_dir}")
@@ -781,6 +825,13 @@ class CompetitionSolver:
         columns, row counts, val rows (lists aligned with the
         header), and schema info. The split files are written
         once per competition and reused on repeat calls.
+
+        Generated code runs in ``work/`` and must not be handed
+        the answers, so ``work/val.csv`` is written WITHOUT the
+        target column. The true values go to
+        :data:`VAL_LABELS_FILE` beside ``work/`` and are read back
+        only here; the returned ``val_rows`` are the full rows
+        (target included) and live in the scorer's memory only.
         """
         comp_dir = self.data_root / competition_id
         train_file = comp_dir / "train.csv"
@@ -795,12 +846,24 @@ class CompetitionSolver:
         train_local = work_dir / "train_local.csv"
         val_file = work_dir / "val.csv"
         meta_file = work_dir / "split_meta.json"
-        if train_local.is_file() and val_file.is_file() and meta_file.is_file():
+        labels_file = comp_dir / VAL_LABELS_FILE
+        if (
+            train_local.is_file() and val_file.is_file()
+            and meta_file.is_file() and labels_file.is_file()
+        ):
             meta = json.loads(meta_file.read_text(encoding="utf-8"))
-            val_rows = self._read_rows(val_file)
-            return {**meta, "work_dir": work_dir, "val_rows": val_rows}
+            if meta.get("split_format") == SPLIT_FORMAT:
+                val_rows = self._read_val_rows(
+                    val_file, labels_file, meta["target_idx"]
+                )
+                if val_rows is not None:
+                    return {**meta, "work_dir": work_dir, "val_rows": val_rows}
+        # No usable cached split (none yet, one written in the old
+        # layout where val.csv still held the target, or one whose
+        # files no longer agree): build it anew.
 
         work_dir.mkdir(parents=True, exist_ok=True)
+        labels_file.parent.mkdir(parents=True, exist_ok=True)
         with train_file.open("r", encoding="utf-8", newline="") as handle:
             reader = csv.reader(handle)
             header = next(reader)
@@ -831,12 +894,17 @@ class CompetitionSolver:
             sample: dict[str, list[str]] = {name: [] for name in header}
             train_targets: list[float] = []
             val_rows: list[list[str]] = []
+            sample_train_rows: list[list[str]] = []
             with train_local.open("w", encoding="utf-8", newline="") as train_out, \
-                    val_file.open("w", encoding="utf-8", newline="") as val_out:
+                    val_file.open("w", encoding="utf-8", newline="") as val_out, \
+                    labels_file.open("w", encoding="utf-8", newline="") as labels_out:
                 train_writer = csv.writer(train_out)
                 val_writer = csv.writer(val_out)
+                labels_writer = csv.writer(labels_out)
                 train_writer.writerow(header)
-                val_writer.writerow(header)
+                # val.csv: every column except the target.
+                val_writer.writerow(_without(header, target_idx))
+                labels_writer.writerow(["row", target_column])
                 n_train = 0
                 for row_index, row in enumerate(reader):
                     if len(row) < len(header):
@@ -857,10 +925,13 @@ class CompetitionSolver:
                         if len(sample[name]) < 50:
                             sample[name].append(value)
                     if is_val:
-                        val_writer.writerow(row)
+                        val_writer.writerow(_without(row, target_idx))
+                        labels_writer.writerow([len(val_rows), row[target_idx]])
                         val_rows.append(row)
                     else:
                         train_writer.writerow(row)
+                        if len(sample_train_rows) < 3:
+                            sample_train_rows.append(row)
                         target = _as_float(row[target_idx])
                         if target is not None:
                             train_targets.append(target)
@@ -868,16 +939,13 @@ class CompetitionSolver:
         column_types = {
             name: _infer_type(values) for name, values in sample.items()
         }
-        sample_text = ""
-        with val_file.open("r", encoding="utf-8", newline="") as handle:
-            reader = csv.reader(handle)
-            next(reader)
-            for i, row in enumerate(reader):
-                if i >= 3:
-                    break
-                sample_text += ",".join(row) + "\n"
-        sample_text = sample_text[:PROMPT_SAMPLE_CHARS]
+        # The sample shown in the prompt comes from the local train
+        # part: val rows carry answers the model must not be shown.
+        sample_text = "".join(
+            ",".join(row) + "\n" for row in sample_train_rows
+        )[:PROMPT_SAMPLE_CHARS]
         meta = {
+            "split_format": SPLIT_FORMAT,
             "competition_id": competition_id,
             "header": header,
             "target_column": target_column,
@@ -905,6 +973,30 @@ class CompetitionSolver:
             reader = csv.reader(handle)
             next(reader)
             return [row for row in reader if row]
+
+    @classmethod
+    def _read_val_rows(
+        cls, val_file: Path, labels_file: Path, target_idx: int
+    ) -> list[list[str]] | None:
+        """Rebuild the full val rows of a cached split, in memory.
+
+        ``val.csv`` has no target column; the target of each row is
+        put back at ``target_idx`` from the labels file, so the rows
+        line up with the header again for the scorer and the
+        reference predictor. Returns None when the two files do not
+        hold the same number of rows (the caller then rebuilds).
+        """
+        rows = cls._read_rows(val_file)
+        labels = [
+            row[1] if len(row) > 1 else ""
+            for row in cls._read_rows(labels_file)
+        ]
+        if len(rows) != len(labels):
+            return None
+        return [
+            row[:target_idx] + [label] + row[target_idx:]
+            for row, label in zip(rows, labels)
+        ]
 
     def _train_targets(self, work_dir: Path, target_idx: int) -> list[float]:
         targets: list[float] = []
@@ -1072,18 +1164,12 @@ class CompetitionSolver:
 
         direction = METRIC_DIRECTIONS[metric]
         work_dir: Path = meta["work_dir"]
+        # Generated code runs with cwd=work_dir and is told to read
+        # nothing outside it, so the listing names only the two split
+        # files that are really there. The raw download one level up
+        # (the archive, test.csv, ...) is not in the working directory
+        # and the archive holds the val answers, so it is not listed.
         files = ["train_local.csv", "val.csv"]
-        # Copy the downloaded data files the solution may need
-        # (e.g. petfinder images, digit-recognizer extras) into the
-        # listing only -- generated code runs with cwd=work_dir, so
-        # list what is actually there plus the split files.
-        try:
-            data_files = sorted(
-                p.name for p in (self.data_root / str(competition_id)).iterdir()
-                if p.is_file() and p.name not in ("train.csv",)
-            )[:20]
-        except OSError:
-            data_files = []
         prompt = build_prompt(
             str(competition_id),
             spec,
@@ -1094,7 +1180,7 @@ class CompetitionSolver:
             n_train_rows=meta["n_train_rows"],
             n_val_rows=meta["n_val_rows"],
             sample_rows=meta["sample_rows"],
-            files=files + data_files,
+            files=files,
         )
         try:
             generated_text = self.generate(prompt)

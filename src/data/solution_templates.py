@@ -3,7 +3,8 @@
 Each function here writes the *text* of a complete solution for one
 task, obeying the exact contract the benchmark solver gives the model
 (``src.evaluation.solver.build_prompt``): read ``train_local.csv`` and
-``val.csv`` from the working directory, fit only on the train split,
+``val.csv`` (which has no target column) from the working directory,
+fit only on the train split,
 write ``predictions.csv`` with ``id,prediction``, use only the standard
 library, pandas, numpy and scikit-learn, seed 42.
 
@@ -267,10 +268,12 @@ def render_solution(
     lines.append("")
 
     # --- feature preparation ------------------------------------------
+    # val.csv has no target column (the benchmark holds the answers
+    # back), so the drop must not fail when the target is absent.
     drop = "[TARGET, ID_COL]" if task.id_column else "[TARGET]"
     lines.append("")
     lines.append("def prepare(df):")
-    lines.append(f"    out = df.drop(columns={drop}).copy()")
+    lines.append(f'    out = df.drop(columns={drop}, errors="ignore").copy()')
     if count_missing:
         lines.append('    out["n_missing"] = out.isna().sum(axis=1)')
     if task.date_column:
