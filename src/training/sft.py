@@ -100,7 +100,7 @@ def run_sft(
     training resumes from it. Returns a summary dict.
 
     11h guard: the run is bounded by ``runtime.max_runtime_hours``
-    (default 10h) and ``training.max_steps`` (default 600 for SFT).
+    (default 10h) and ``training.max_steps`` (90 in ``configs/sft.yaml``).
     When the wall clock runs out the trainer is stopped gracefully,
     a checkpoint is saved, a ``partial_complete.json`` record is
     written, and the summary reports ``status="partial_complete"``

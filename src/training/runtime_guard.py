@@ -20,8 +20,10 @@ into a training setting:
   first real Akarui run must measure its own rate and this constant
   must be revised from that measurement.
 
-Arithmetic for the SFT defaults (``max_steps=600`` in
-``configs/sft.yaml``)::
+Arithmetic the 600-step cap was sized from (still the DPO / GRPO cap;
+SFT is now ``max_steps=90`` in ``configs/sft.yaml`` because the first
+real Akarui run measured ~381 s/step -- at that rate the wall-clock
+guard below, not the step cap, is what bounds a run)::
 
     training budget = 10.0h - 1.0h setup = 9.0h = 32,400s
     steps at worst rate = 32,400 / 50 = 648 -> capped at 600

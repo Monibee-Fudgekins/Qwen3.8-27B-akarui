@@ -367,11 +367,14 @@ def test_runtime_guard_defaults_match_sft_config():
     config = prepare_training.load_config(ROOT / "configs" / "sft.yaml")
     guard = resolve_runtime_guard(config)
     assert guard["max_runtime_hours"] == 10.0
-    assert guard["max_steps"] == 600
-    # 600 steps x 50 s/step = 8.33h training + 1h setup = 9.33h total,
-    # inside the 10h budget with 1.67h margin under the 11h cap.
-    assert guard["estimated_total_hours"] == pytest.approx(9.33, abs=0.01)
-    assert guard["margin_hours_under_cap"] == pytest.approx(1.67, abs=0.01)
+    # SFT cap is 90 since the first real run measured ~381 s/step
+    # (configs/sft.yaml). The guard's own estimate still uses the 50
+    # s/step planning rate: 90 x 50s = 1.25h training + 1h setup =
+    # 2.25h, 8.75h under the 11h cap. At the measured rate the 10h
+    # wall-clock guard, not this estimate, is what bounds the run.
+    assert guard["max_steps"] == 90
+    assert guard["estimated_total_hours"] == pytest.approx(2.25, abs=0.01)
+    assert guard["margin_hours_under_cap"] == pytest.approx(8.75, abs=0.01)
     assert guard["steps_at_worst_rate"] == 648
 
 
@@ -403,7 +406,7 @@ def test_prepare_plan_includes_runtime_guard():
         ROOT / "configs" / "sft.yaml", allow_no_gpu=True
     )
     assert plan["runtime_guard"]["max_runtime_hours"] == 10.0
-    assert plan["runtime_guard"]["max_steps"] == 600
+    assert plan["runtime_guard"]["max_steps"] == 90
     assert plan["strategy"]["strategy"] == "unresolved"
 
 
