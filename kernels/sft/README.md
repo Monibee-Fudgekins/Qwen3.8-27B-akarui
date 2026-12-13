@@ -80,7 +80,7 @@ python scripts/trigger_kaggle.py --run-record output/kaggle-run.json
 ## 11h guard
 
 The SFT run is bounded by `runtime.max_runtime_hours` (default 10h)
-and `training.max_steps` (600) -- see
+and `training.max_steps` (90) -- see
 `src/training/runtime_guard.py` for the arithmetic. If the wall
 clock runs out, training stops gracefully, a checkpoint is saved,
 `output/partial_complete.json` is written, and the run exits 0 with
