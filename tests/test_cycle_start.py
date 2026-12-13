@@ -15,7 +15,11 @@ Runs without network, Kaggle, or GitHub. Pins three things:
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -418,3 +422,98 @@ def test_check_workflow_closes_an_unrecordable_base_cycle():
     # missing_results is written only on the no-results-file branch.
     lines = [l for l in download["run"].splitlines() if "missing_results" in l]
     assert len(lines) == 1 and re.search(r'-z "\$EVAL_RESULTS"', lines[0])
+
+
+
+def _git(cwd: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "-c", "user.name=test", "-c", "user.email=test@example.com",
+         "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false", *args],
+        cwd=cwd, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+@pytest.mark.parametrize("with_release_records", [False, True])
+def test_check_workflow_commits_the_done_state(tmp_path: Path, with_release_records):
+    """Run the real "mark done" step in a scratch repo with a bare origin.
+
+    Before the first gate decision there is no releases/ directory and
+    before the first promotion no champion_results.json. A single
+    `git add` over all four paths staged nothing when one was missing,
+    so the done state was never committed and the cycle stayed at
+    phase=eval. The step must commit and push the state either way.
+    """
+    if shutil.which("git") is None or shutil.which("bash") is None:
+        pytest.skip("needs git and bash")
+    step = _step(_steps(CHECK, "check"), "Mark cycle done and commit records")
+    script = step["run"].replace("python - <<", f"{sys.executable} - <<")
+
+    origin = tmp_path / "origin.git"
+    _git(tmp_path, "init", "--bare", "-q", str(origin))
+    repo = tmp_path / "repo"
+    _git(tmp_path, "init", "-q", str(repo))
+    (repo / "evaluation").mkdir()
+    state_path = repo / "evaluation" / "akarui-cycle.json"
+    state_path.write_text(json.dumps({"cycle": "2026-12-13", "mode": "base", "phase": "eval"}))
+    (repo / "evaluation" / "baseline_results.json").write_text(json.dumps(NOT_MEASURED))
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "chore: start")
+    _git(repo, "branch", "-M", "main")
+    _git(repo, "remote", "add", "origin", str(origin))
+    _git(repo, "push", "-q", "-u", "origin", "main")
+
+    # What the earlier steps of a completed cycle leave behind.
+    (repo / "evaluation" / "baseline_results.json").write_text(json.dumps(MEASURED))
+    if with_release_records:
+        decisions = repo / "releases" / "gate-decisions"
+        decisions.mkdir(parents=True)
+        (decisions / "2026-12-13.json").write_text("{}")
+        (repo / "evaluation" / "champion_results.json").write_text("{}")
+
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path),
+        "GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@example.com",
+        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
+    }
+    # GitHub Actions runs `run:` blocks with `bash -e`.
+    result = subprocess.run(
+        ["bash", "-e", "-c", script], cwd=repo, env=env,
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    assert _git(repo, "status", "--porcelain") == ""
+    pushed = _git(tmp_path, "--git-dir", str(origin), "show", "--name-only",
+                  "--format=%s", "main")
+    assert pushed.startswith("chore: record weekly gate decision")
+    assert "evaluation/akarui-cycle.json" in pushed
+    assert "evaluation/baseline_results.json" in pushed
+    if with_release_records:
+        assert "releases/gate-decisions/2026-12-13.json" in pushed
+        assert "evaluation/champion_results.json" in pushed
+    committed = json.loads(_git(
+        tmp_path, "--git-dir", str(origin), "show",
+        "main:evaluation/akarui-cycle.json",
+    ))
+    assert committed["phase"] == "done"
+
+
+def test_no_workflow_stages_records_all_or_nothing():
+    """`git add a b ... || true` stages nothing if any one path is missing."""
+    for workflow in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for line in workflow.read_text().splitlines():
+            if "git add" in line and "||" in line:
+                pytest.fail(
+                    f"{workflow.name}: a failing `git add` is swallowed: {line.strip()}"
+                )
+
+
+def test_weekly_guard_treats_every_cancel_status_as_a_dead_cycle():
+    """Kaggle says CANCEL_ACKNOWLEDGED, never the word "cancelled"."""
+    guard = _step(_steps(WEEKLY, "trigger"), "Check for an active cycle")
+    assert '"cancel" in text' in guard["run"]
+    assert '"cancelled" in text' not in guard["run"]

@@ -141,6 +141,40 @@ def test_training_error_marks_failed(ctx, monkeypatch):
     assert len(ctx["calls"]["commits"]) == 1
 
 
+def test_cancelled_training_kernel_closes_the_cycle(ctx, monkeypatch):
+    """The 2026-12-13 cycle: phase=training, kernel cancelled on Kaggle.
+
+    Kaggle reports ``CANCEL_ACKNOWLEDGED``; the real status parser must
+    turn that into a failed cycle (committed once), and the next check
+    must then find nothing to do -- not raise on every run.
+    """
+    from types import SimpleNamespace
+
+    import trigger_kaggle
+
+    kernel = "monibeefudgekins/akarui-sft-training"
+    monkeypatch.setattr(
+        trigger_kaggle, "_run_cli",
+        lambda args: SimpleNamespace(
+            stdout=f'{kernel} has status "KernelWorkerStatus.CANCEL_ACKNOWLEDGED"',
+            stderr="", returncode=0,
+        ),
+    )
+    monkeypatch.setattr(advance_cycle, "kernel_status", trigger_kaggle.kernel_status)
+    action, state, reason = _advance(ctx, phase="training", cycle="2026-12-13")
+    assert (action, reason) == ("failed", advance_cycle.REASON_KERNEL_ERROR)
+    assert state["phase"] == "failed"
+    assert state["failure"] == f"{kernel} cancelled"
+    assert len(ctx["calls"]["commits"]) == 1
+    assert ctx["calls"]["trigger"] == []
+
+    # Next check: the cycle is closed, so no Kaggle call and no error.
+    action, state, reason = advance_cycle.advance(ctx["state_path"], ctx["repo"])
+    assert (action, reason) == ("none", "")
+    assert state["phase"] == "failed"
+    assert len(ctx["calls"]["commits"]) == 1
+
+
 def test_eval_running_is_nothing_to_do(ctx):
     action, state, reason = _advance(ctx, phase="eval")
     assert (action, reason) == ("none", "")

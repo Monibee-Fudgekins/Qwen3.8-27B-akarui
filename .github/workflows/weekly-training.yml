@@ -121,7 +121,9 @@ jobs:
                           out = subprocess.run(["kaggle", "kernels", "status", kernel],
                                                capture_output=True, text=True, timeout=120)
                           text = (out.stdout + out.stderr).lower()
-                          if "error" in text or "cancelled" in text:
+                          # Kaggle reports a stopped kernel as CANCEL_ACKNOWLEDGED
+                          # (CANCEL_REQUESTED while stopping), so match "cancel".
+                          if "error" in text or "cancel" in text:
                               print(f"stale state: phase={phase} kernel={kernel} ended; proceeding with a fresh dispatch")
                           elif "running" in text or "queued" in text or "complete" in text:
                               active = "true"
