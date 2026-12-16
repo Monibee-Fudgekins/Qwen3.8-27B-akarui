@@ -1,0 +1,66 @@
+{
+  "dataset_version": "v1",
+  "created_at": "2026-12-16T03:35:47.781811Z",
+  "sources": [
+    {
+      "source_url": "https://archive.ics.uci.edu/ml/machine-learning-databases/adult/adult.data",
+      "license": "CC-BY-4.0",
+      "sha256": "5b00264637dbfec36bdeaab5676b0b309ff9eb788d63554ca0a249491c86603d",
+      "collected_at": "2026-11-18T17:17:46.277338Z",
+      "filtering_decisions": "Kept all rows of the downloaded file; no rows dropped at collection. Pima Indians diabetes was considered and DROPPED: its UCI download URLs return 404 and the only mirrors found carry no verifiable license. No held-out benchmark competition data was used."
+    },
+    {
+      "source_url": "https://archive.ics.uci.edu/ml/machine-learning-databases/breast-cancer-wisconsin/wdbc.data",
+      "license": "CC-BY-4.0",
+      "sha256": "d606af411f3e5be8a317a5a8b652b425aaf0ff38ca683d5327ffff94c3695f4a",
+      "collected_at": "2026-11-18T17:17:46.277338Z",
+      "filtering_decisions": "Kept all rows of the downloaded file; no rows dropped at collection. Pima Indians diabetes was considered and DROPPED: its UCI download URLs return 404 and the only mirrors found carry no verifiable license. No held-out benchmark competition data was used."
+    },
+    {
+      "source_url": "https://archive.ics.uci.edu/ml/machine-learning-databases/heart-disease/processed.cleveland.data",
+      "license": "CC-BY-4.0",
+      "sha256": "a74b7efa387bc9d108d7d0115d831fe9b414b29ae7124f331b622b4efa0427c8",
+      "collected_at": "2026-11-18T17:17:46.277338Z",
+      "filtering_decisions": "Kept all rows of the downloaded file; no rows dropped at collection. Pima Indians diabetes was considered and DROPPED: its UCI download URLs return 404 and the only mirrors found carry no verifiable license. No held-out benchmark competition data was used."
+    },
+    {
+      "source_url": "https://archive.ics.uci.edu/ml/machine-learning-databases/wine-quality/winequality-red.csv",
+      "license": "CC-BY-4.0",
+      "sha256": "4a402cf041b025d4566d954c3b9ba8635a3a8a01e039005d97d6a710278cf05e",
+      "collected_at": "2026-11-18T17:17:46.277338Z",
+      "filtering_decisions": "Kept all rows of the downloaded file; no rows dropped at collection. Pima Indians diabetes was considered and DROPPED: its UCI download URLs return 404 and the only mirrors found carry no verifiable license. No held-out benchmark competition data was used."
+    },
+    {
+      "source_url": "https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/blob/main/src/data/synthetic_tasks.py",
+      "license": "Apache-2.0",
+      "sha256": "bf17fe3edc9171681653510820ab4be276ac6d79ac06633a9944efe9382c4050",
+      "collected_at": "2026-12-16T03:35:47.781811Z",
+      "filtering_decisions": "Week 2026-W51: 60 internally generated rows offered, 59 added, 1 dropped as duplicates, 0 dropped at the 600-row cap. Only solutions that ran in the sandbox, produced a valid predictions.csv and beat the trivial reference predictor were offered. No external data and no held-out benchmark competition data were used. sha256 is of the added rows."
+    }
+  ],
+  "record_counts": {
+    "competition_analysis": 4,
+    "ensembling_postprocessing": 10,
+    "experiment_optimization": 14,
+    "feature_engineering_modeling": 24,
+    "submission_workflows": 9,
+    "validation_statistics": 10,
+    "total": 71
+  },
+  "sha256": "7d4f1f1444d710f8212b0345c960ef5ba3c69d9d33caa58c3f773b907e8bf0bc",
+  "excluded_competitions": [
+    "titanic",
+    "house-prices-advanced-regression-techniques",
+    "digit-recognizer",
+    "spaceship-titanic",
+    "playground-series-s3e11",
+    "store-sales-time-series-forecasting",
+    "nlp-getting-started",
+    "petfinder-pawpularity-score",
+    "tabular-playground-series-jan-2024",
+    "forest-cover-type-prediction",
+    "bike-sharing-demand",
+    "commonlitreadabilityprize"
+  ],
+  "notes": "v1: v0 plus 59 internally generated rows for week 2026-W51 (synthetic tabular tasks from src/data/synthetic_tasks.py; prompts built by the benchmark solver's build_prompt; every solution executed and scored in the sandbox). Earlier rows are unchanged, byte for byte. Added by the weekly data job (src/data/weekly_merge.py)."
+}

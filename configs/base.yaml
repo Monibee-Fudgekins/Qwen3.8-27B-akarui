@@ -63,7 +63,7 @@ runtime:
   setup_allowance_hours: 1.0
 
 dataset:
-  version: "v0"
+  version: "v1"
   train_file: data/train.jsonl
 
 output_dir: output/akarui-sft-v0
