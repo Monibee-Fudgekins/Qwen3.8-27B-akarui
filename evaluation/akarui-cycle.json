@@ -1,8 +1,8 @@
 {
-  "cycle": "2026-12-15",
-  "mode": "candidate",
+  "cycle": "2026-12-16",
+  "mode": "base",
   "phase": "idle",
   "reason": "skipped_quota",
-  "dispatched_at": "2026-12-15T00:54:00.016515+00:00",
-  "updated_at": "2026-12-15T00:54:00.016515+00:00"
+  "dispatched_at": "2026-12-16T18:28:32.458456+00:00",
+  "updated_at": "2026-12-16T18:28:32.458456+00:00"
 }
