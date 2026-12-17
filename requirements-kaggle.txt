@@ -18,6 +18,7 @@ datasets~=5.2.0
 safetensors~=0.8.0
 kagglehub~=1.0.3
 kaggle~=2.2.5
+six~=1.17.0  # kaggle CLI imports six without declaring it; required for solver.py in eval kernel
 pyyaml~=6.0.4
 pandas~=3.1.2
 scikit-learn~=1.9.1

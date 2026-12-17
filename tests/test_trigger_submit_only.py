@@ -162,6 +162,34 @@ def test_submit_only_push_failure_exits_one(tmp_path: Path, monkeypatch):
     assert rc == 1
 
 
+def test_submit_only_exit_zero_kernel_push_error_exits_one(
+    tmp_path: Path, monkeypatch
+):
+    """Kaggle CLI exits 0 even on non-quota push refusals; must still fail."""
+    monkeypatch.setattr(
+        trigger_kaggle, "configure_kaggle_auth",
+        lambda: {"method": "test"},
+    )
+    monkeypatch.setattr(trigger_kaggle.shutil, "which", lambda _: "/usr/bin/kaggle")
+    monkeypatch.setattr(
+        trigger_kaggle, "_run_cli",
+        lambda args: subprocess.CompletedProcess(
+            args,
+            returncode=0,
+            stdout="Kernel push error: Maximum batch session count reached.",
+            stderr="",
+        ),
+    )
+    notebook_dir = _fake_notebook_dir(tmp_path)
+    rc = trigger_kaggle.main([
+        "--notebook-dir", str(notebook_dir),
+        "--no-package",
+        "--run-record", str(tmp_path / "run.json"),
+        "--submit-only",
+    ])
+    assert rc == 1
+
+
 def test_confirm_started_waits_out_window_then_submits(monkeypatch):
     """Queued, then still running when the confirm window elapses:
     the start is confirmed ("submitted"), not a failure."""

@@ -8,6 +8,22 @@ updates:
     labels: ["dependencies", "security"]
     cooldown:
       default-days: 7
+    ignore:
+      # Core Kaggle training/eval stack is pinned deliberately and never
+      # auto-bumped without a Kaggle GPU smoke test (see requirements.txt).
+      - dependency-name: "torch"
+      - dependency-name: "torchvision"
+      - dependency-name: "torchaudio"
+      - dependency-name: "transformers"
+      - dependency-name: "peft"
+      - dependency-name: "trl"
+      - dependency-name: "flash-linear-attention"
+      - dependency-name: "accelerate"
+      - dependency-name: "bitsandbytes"
+      - dependency-name: "datasets"
+      - dependency-name: "safetensors"
+      - dependency-name: "pandas"
+      - dependency-name: "scikit-learn"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

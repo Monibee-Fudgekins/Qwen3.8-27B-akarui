@@ -791,10 +791,14 @@ def test_solution_that_does_not_beat_the_reference_is_not_kept(tmp_path, monkeyp
 def test_generate_then_merge_end_to_end(repo, tmp_path):
     from src.data.weekly_rows import generate_rows, write_rows
 
-    rows, report = generate_rows(WEEK, 6, tmp_path / "work", now=NOW)
+    # Use a dedicated future week so this test never collides with real
+    # weekly rows already committed to data/train.jsonl (2026-W51 landed
+    # on 2026-12-16 and deduplicated all 6 generated rows to added=0).
+    test_week = "2099-W01"
+    rows, report = generate_rows(test_week, 6, tmp_path / "work", now=NOW)
     assert report["kept"] == len(rows) == 6
     assert {row["category"] for row in rows} == set(STRATEGY_CATEGORY.values())
-    again, _ = generate_rows(WEEK, 6, tmp_path / "work2", now=NOW)
+    again, _ = generate_rows(test_week, 6, tmp_path / "work2", now=NOW)
     assert [r["generated_code"] for r in again] == [r["generated_code"] for r in rows]
     assert [r["task_description"] for r in again] == [r["task_description"] for r in rows]
     assert [r["validation_score"] for r in again] == [r["validation_score"] for r in rows]
@@ -808,7 +812,7 @@ def test_generate_then_merge_end_to_end(repo, tmp_path):
         manifests_dir=repo / "data" / "manifests",
         benchmark_path=repo / "evaluation" / "benchmark_manifest.json",
         schema_path=repo / "data" / "schemas" / "trajectory.schema.json",
-        week=WEEK,
+        week=test_week,
         now=NOW,
     )
     assert report["added"] == 6 and report["rows_after"] == rows_before + 6

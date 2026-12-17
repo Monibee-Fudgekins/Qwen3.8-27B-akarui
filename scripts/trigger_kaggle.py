@@ -74,6 +74,11 @@ DEFAULT_CONFIRM_MINUTES = 10
 #: its push was refused while GitHub stayed green).
 QUOTA_MARKERS = ("weekly gpu quota", "weekly quota", "gpu quota")
 
+#: Substring (lowercased) the Kaggle CLI prints when Kaggle refuses a push
+#: while still exiting 0. Any non-quota refusal must raise instead of being
+#: treated as a successful submission.
+PUSH_ERROR_MARKER = "kernel push error"
+
 #: How many times to retry a status call whose output cannot be
 #: parsed at all, and how long to wait between attempts. The first
 #: poll can land seconds after the push, before the API serves the
@@ -138,22 +143,21 @@ def push_kernel(notebook_dir: Path) -> None:
             "CLI needs it to submit the notebook."
         )
     result = _run_cli(["kernels", "push", "-p", str(notebook_dir)])
-    if result.returncode != 0:
-        output = result.stderr.strip() or result.stdout.strip()
-        if is_quota_failure(result.stdout + result.stderr):
-            raise QuotaExceededError(
-                "kaggle kernels push refused: weekly GPU quota exhausted: "
-                f"{output}"
-            )
-        raise RuntimeError(f"kaggle kernels push failed: {output}")
-    # The CLI exits 0 even when the API refuses the push in the
-    # response body (200 with an error field) -- e.g. quota. A refused
-    # push is a quota skip, not a submitted kernel.
-    if is_quota_failure(result.stdout + result.stderr):
+    combined = "\n".join(
+        part for part in (result.stdout.strip(), result.stderr.strip()) if part
+    )
+    if is_quota_failure(combined):
         raise QuotaExceededError(
             "kaggle kernels push refused: weekly GPU quota exhausted: "
-            f"{(result.stdout + result.stderr).strip()}"
+            f"{combined}"
         )
+    # The CLI exits 0 even when Kaggle refuses the push in the response
+    # body ("Kernel push error: ..."). Treat any push-error line as a
+    # refusal so a failed push never advances the cycle onto an old kernel.
+    if result.returncode != 0 or PUSH_ERROR_MARKER in combined.lower():
+        raise RuntimeError(f"kaggle kernels push failed: {combined}")
+    if combined:
+        print(combined)
     print(f"Kernel submitted from {notebook_dir}")
 
 

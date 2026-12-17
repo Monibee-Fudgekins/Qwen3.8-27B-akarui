@@ -249,7 +249,7 @@ def test_run_dpo_valid_guard_reaches_heavy_import(tmp_path: Path):
     # A valid guard passes validation; the run then fails on the
     # missing training stack (datasets/trl are not installed in the
     # test env), proving the guard was resolved first.
-    with pytest.raises(ImportError, match="datasets"):
+    with pytest.raises(ImportError, match=r"datasets|trl"):
         run_dpo(config, tmp_path / "pairs.jsonl", tmp_path / "out")
 
 
@@ -277,7 +277,7 @@ def test_run_grpo_valid_guard_reaches_heavy_import(tmp_path: Path):
     }
     # A valid guard passes validation; the run then fails on the
     # missing training stack, proving the guard was resolved first.
-    with pytest.raises(ImportError, match="datasets"):
+    with pytest.raises(ImportError, match=r"datasets|trl"):
         run_grpo(config, tmp_path / "tasks.jsonl", tmp_path / "out")
 
 
