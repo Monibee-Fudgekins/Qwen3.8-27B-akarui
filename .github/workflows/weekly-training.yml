@@ -205,4 +205,5 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add evaluation/akarui-cycle.json
           git diff --cached --quiet || git commit -m "chore: akarui cycle started $(date -u +%Y-%m-%d) (${{ steps.mode.outputs.mode }})"
+          git pull --rebase origin main
           git push

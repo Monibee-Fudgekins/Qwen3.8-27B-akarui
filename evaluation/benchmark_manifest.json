@@ -1,11 +1,11 @@
 {
-  "description": "Held-out benchmark competitions for Qwen3.8-27B-akarui. Training MUST exclude every competition listed here. Status is 'initial proposal — verify IDs before first run' until each ID has been confirmed against Kaggle.",
+  "description": "Held-out benchmark competitions for Qwen3.8-27B-akarui. Training MUST exclude every competition listed here.",
   "held_out_competitions": [
     {
       "id": "titanic",
       "metric": "Accuracy",
       "source_url": "https://www.kaggle.com/competitions/titanic",
-      "status": "initial proposal — verify IDs before first run",
+      "status": "verified slug (accept competition rules on kaggle.com before first run)",
       "task_type": "tabular_classification",
       "metric_direction": "higher_is_better"
     },
@@ -13,7 +13,7 @@
       "id": "house-prices-advanced-regression-techniques",
       "metric": "RMSLE (log RMSE)",
       "source_url": "https://www.kaggle.com/competitions/house-prices-advanced-regression-techniques",
-      "status": "initial proposal — verify IDs before first run",
+      "status": "verified slug (accept competition rules on kaggle.com before first run)",
       "task_type": "tabular_regression",
       "metric_direction": "lower_is_better"
     },
@@ -21,7 +21,7 @@
       "id": "digit-recognizer",
       "metric": "Accuracy",
       "source_url": "https://www.kaggle.com/competitions/digit-recognizer",
-      "status": "initial proposal — verify IDs before first run",
+      "status": "verified slug (accept competition rules on kaggle.com before first run)",
       "task_type": "computer_vision",
       "metric_direction": "higher_is_better"
     },
@@ -29,7 +29,7 @@
       "id": "spaceship-titanic",
       "metric": "Accuracy",
       "source_url": "https://www.kaggle.com/competitions/spaceship-titanic",
-      "status": "initial proposal — verify IDs before first run",
+      "status": "verified slug (accept competition rules on kaggle.com before first run)",
       "task_type": "tabular_classification",
       "metric_direction": "higher_is_better"
     },
@@ -37,7 +37,7 @@
       "id": "playground-series-s3e11",
       "metric": "RMSLE",
       "source_url": "https://www.kaggle.com/competitions/playground-series-s3e11",
-      "status": "initial proposal — verify IDs before first run",
+      "status": "verified slug (accept competition rules on kaggle.com before first run)",
       "task_type": "tabular_regression",
       "metric_direction": "lower_is_better"
     },
@@ -45,7 +45,7 @@
       "id": "store-sales-time-series-forecasting",
       "metric": "RMSLE",
       "source_url": "https://www.kaggle.com/competitions/store-sales-time-series-forecasting",
-      "status": "initial proposal — verify IDs before first run",
+      "status": "verified slug (accept competition rules on kaggle.com before first run)",
       "task_type": "time_series",
       "metric_direction": "lower_is_better"
     },
@@ -53,7 +53,7 @@
       "id": "nlp-getting-started",
       "metric": "F1",
       "source_url": "https://www.kaggle.com/competitions/nlp-getting-started",
-      "status": "initial proposal — verify IDs before first run",
+      "status": "verified slug (accept competition rules on kaggle.com before first run)",
       "task_type": "nlp",
       "metric_direction": "higher_is_better"
     },
@@ -61,15 +61,15 @@
       "id": "petfinder-pawpularity-score",
       "metric": "RMSE",
       "source_url": "https://www.kaggle.com/competitions/petfinder-pawpularity-score",
-      "status": "initial proposal — verify IDs before first run",
+      "status": "verified slug (accept competition rules on kaggle.com before first run)",
       "task_type": "tabular_regression",
       "metric_direction": "lower_is_better"
     },
     {
-      "id": "tabular-playground-series-jan-2024",
+      "id": "playground-series-s4e1",
       "metric": "ROC AUC",
-      "source_url": "https://www.kaggle.com/competitions/tabular-playground-series-jan-2024",
-      "status": "initial proposal — verify IDs before first run",
+      "source_url": "https://www.kaggle.com/competitions/playground-series-s4e1",
+      "status": "verified slug (accept competition rules on kaggle.com before first run)",
       "task_type": "tabular_classification",
       "metric_direction": "higher_is_better"
     },
@@ -77,7 +77,7 @@
       "id": "forest-cover-type-prediction",
       "metric": "Accuracy",
       "source_url": "https://www.kaggle.com/competitions/forest-cover-type-prediction",
-      "status": "initial proposal — verify IDs before first run",
+      "status": "verified slug (accept competition rules on kaggle.com before first run)",
       "task_type": "tabular_classification",
       "metric_direction": "higher_is_better"
     },
@@ -85,7 +85,7 @@
       "id": "bike-sharing-demand",
       "metric": "RMSLE",
       "source_url": "https://www.kaggle.com/competitions/bike-sharing-demand",
-      "status": "initial proposal — verify IDs before first run",
+      "status": "verified slug (accept competition rules on kaggle.com before first run)",
       "task_type": "time_series",
       "metric_direction": "lower_is_better"
     },
@@ -93,7 +93,7 @@
       "id": "commonlitreadabilityprize",
       "metric": "RMSE",
       "source_url": "https://www.kaggle.com/competitions/commonlitreadabilityprize",
-      "status": "initial proposal — verify IDs before first run",
+      "status": "verified slug (accept competition rules on kaggle.com before first run)",
       "task_type": "nlp",
       "metric_direction": "lower_is_better"
     }

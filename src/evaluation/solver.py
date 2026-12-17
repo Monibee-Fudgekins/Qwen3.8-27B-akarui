@@ -83,7 +83,7 @@ reference predictor. Two target columns are NOT known from the
 repo and are auto-detected at runtime as the last column of
 ``train.csv`` (recorded in the result as
 ``target_detected: True``): ``playground-series-s3e11`` and
-``tabular-playground-series-jan-2024``. If the auto-detected
+``playground-series-s4e1``. If the auto-detected
 column is wrong the first live run will show it (the reference
 and the generated solution both use the recorded column, so the
 run stays honest but the score is meaningless for that
@@ -241,7 +241,7 @@ COMPETITION_SPECS = {
         "Tabular metadata only; image files are present in the data "
         "dir but the reference ignores them.",
     },
-    "tabular-playground-series-jan-2024": {
+    "playground-series-s4e1": {
         "metric": "roc_auc", "target": None, "id_column": "id",
         "time_column": None, "split": "stratified",
         "reference": "constant_half",
@@ -694,15 +694,27 @@ class ModelGenerator:
             return_tensors="pt",
         )
         device = next(self.model.parameters()).device
-        inputs = inputs.to(device)
-        with torch.no_grad():
-            outputs = self.model.generate(
-                inputs,
-                do_sample=False,
-                max_new_tokens=self.max_new_tokens,
-                pad_token_id=self.tokenizer.eos_token_id,
-            )
-        generated = outputs[0][inputs.shape[1]:]
+        if hasattr(inputs, "items") and "input_ids" in inputs:
+            inputs = {k: v.to(device) for k, v in inputs.items()}
+            prompt_len = inputs["input_ids"].shape[1]
+            with torch.no_grad():
+                outputs = self.model.generate(
+                    **inputs,
+                    do_sample=False,
+                    max_new_tokens=self.max_new_tokens,
+                    pad_token_id=self.tokenizer.eos_token_id,
+                )
+        else:
+            inputs = inputs.to(device)
+            prompt_len = inputs.shape[1]
+            with torch.no_grad():
+                outputs = self.model.generate(
+                    inputs,
+                    do_sample=False,
+                    max_new_tokens=self.max_new_tokens,
+                    pad_token_id=self.tokenizer.eos_token_id,
+                )
+        generated = outputs[0][prompt_len:]
         return self.tokenizer.decode(generated, skip_special_tokens=True)
 
 

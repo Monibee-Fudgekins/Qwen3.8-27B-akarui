@@ -14,7 +14,7 @@ from src.publishing.kaggle_publisher import (
     MODEL_SLUG,
     build_model_metadata,
     build_variation_metadata,
-    ensure_model_public,
+    ensure_model_private,
     get_model_is_private,
     upload_variation,
 )
@@ -55,21 +55,24 @@ def test_model_metadata_only_supported_fields():
     assert instances[0]["framework"] == "pytorch"
 
 
-def test_model_metadata_is_public_by_default():
-    # Kaggle defaults a new model to private (docs: isPrivate "If not
-    # specified, will be true"; the `models init` template writes
-    # true). The staged metadata must therefore carry isPrivate False
-    # explicitly, plus the ownerSlug/slug `kaggle models create`
-    # requires — without them creation fails outright.
+def test_model_metadata_is_private_by_default():
+    # Akarui Kaggle Models must stay private (only the GitHub repo is public).
     metadata = build_model_metadata(
         "Qwen3.8-27B-akarui",
         "qlora-sft",
         "Competition-solving fine-tune of Qwen3.8-27B.",
     )
-    assert metadata["isPrivate"] is False
+    assert metadata["isPrivate"] is True
     assert metadata["ownerSlug"] == KAGGLE_OWNER
     assert metadata["slug"] == MODEL_SLUG
     assert metadata["licenseName"] == "Apache 2.0"
+
+
+def test_configure_kaggle_auth_handles_json_token(monkeypatch):
+    monkeypatch.setenv("KAGGLE_TOKEN", '{"username": "alice", "key": "secret123"}')
+    env = kaggle_publisher.configure_kaggle_auth()
+    assert env["KAGGLE_USERNAME"] == "alice"
+    assert env["KAGGLE_KEY"] == "secret123"
 
 
 class _FakeKaggleCli:
@@ -128,37 +131,37 @@ def test_get_model_is_private_refuses_failed_get(monkeypatch):
         get_model_is_private(f"{KAGGLE_OWNER}/{MODEL_SLUG}")
 
 
-def test_ensure_model_public_noop_when_already_public(monkeypatch):
-    fake = _FakeKaggleCli(get_private=[False])
+def test_ensure_model_private_noop_when_already_private(monkeypatch):
+    fake = _FakeKaggleCli(get_private=[True])
     _patch_cli(monkeypatch, fake)
-    result = ensure_model_public(f"{KAGGLE_OWNER}/{MODEL_SLUG}")
+    result = ensure_model_private(f"{KAGGLE_OWNER}/{MODEL_SLUG}")
     assert result == {
         "handle": f"{KAGGLE_OWNER}/{MODEL_SLUG}",
-        "visibility": "public",
+        "visibility": "private",
         "repaired": False,
     }
     assert not [c for c in fake.commands if c[2] == "update"]
 
 
-def test_ensure_model_public_repairs_private_model(monkeypatch):
-    fake = _FakeKaggleCli(get_private=[True, False])
+def test_ensure_model_private_repairs_public_model(monkeypatch):
+    fake = _FakeKaggleCli(get_private=[False, True])
     _patch_cli(monkeypatch, fake)
-    result = ensure_model_public(f"{KAGGLE_OWNER}/{MODEL_SLUG}")
-    assert result["visibility"] == "public"
+    result = ensure_model_private(f"{KAGGLE_OWNER}/{MODEL_SLUG}")
+    assert result["visibility"] == "private"
     assert result["repaired"] is True
     update_calls = [c for c in fake.commands if c[1:3] == ["models", "update"]]
     assert len(update_calls) == 1
     assert update_calls[0][:3] == ["kaggle", "models", "update"]
 
 
-def test_ensure_model_public_fails_loudly_when_still_private(monkeypatch):
-    fake = _FakeKaggleCli(get_private=[True, True])
+def test_ensure_model_private_fails_loudly_when_still_public(monkeypatch):
+    fake = _FakeKaggleCli(get_private=[False, False])
     _patch_cli(monkeypatch, fake)
-    with pytest.raises(RuntimeError, match="still private"):
-        ensure_model_public(f"{KAGGLE_OWNER}/{MODEL_SLUG}")
+    with pytest.raises(RuntimeError, match="still public"):
+        ensure_model_private(f"{KAGGLE_OWNER}/{MODEL_SLUG}")
 
 
-def test_ensure_model_public_fails_without_cli_or_library(monkeypatch):
+def test_ensure_model_private_fails_without_cli_or_library(monkeypatch):
     monkeypatch.setattr("shutil.which", lambda _name: None)
     monkeypatch.setattr(
         kaggle_publisher,
@@ -168,10 +171,10 @@ def test_ensure_model_public_fails_without_cli_or_library(monkeypatch):
         ),
     )
     with pytest.raises(RuntimeError, match="neither the kaggle CLI"):
-        ensure_model_public(f"{KAGGLE_OWNER}/{MODEL_SLUG}")
+        ensure_model_private(f"{KAGGLE_OWNER}/{MODEL_SLUG}")
 
 
-def test_upload_variation_records_public_visibility(monkeypatch, tmp_path: Path):
+def test_upload_variation_records_private_visibility(monkeypatch, tmp_path: Path):
     model_dir = tmp_path / "model"
     model_dir.mkdir()
     monkeypatch.setenv("KAGGLE_TOKEN", "owner:key")
@@ -187,20 +190,20 @@ def test_upload_variation_records_public_visibility(monkeypatch, tmp_path: Path)
     )
     monkeypatch.setattr(
         kaggle_publisher,
-        "ensure_model_public",
+        "ensure_model_private",
         lambda handle: {
             "handle": handle,
-            "visibility": "public",
+            "visibility": "private",
             "repaired": True,
         },
     )
     result = upload_variation("qlora-sft", model_dir, complete_provenance())
     assert result["method"] == "kaggle-cli"
-    assert result["visibility"]["visibility"] == "public"
+    assert result["visibility"]["visibility"] == "private"
     assert result["visibility"]["repaired"] is True
 
 
-def test_publish_dry_run_stages_public_metadata(tmp_path: Path):
+def test_publish_dry_run_stages_private_metadata(tmp_path: Path):
     from publish_kaggle import main as publish_main
     from tests.test_lifecycle import _evaluation, _fake_adapter, _reference
 
@@ -238,7 +241,7 @@ def test_publish_dry_run_stages_public_metadata(tmp_path: Path):
     metadata = json.loads(
         (staging / "qlora-sft-v1" / "model-metadata.json").read_text()
     )
-    assert metadata["isPrivate"] is False
+    assert metadata["isPrivate"] is True
     assert metadata["ownerSlug"] == KAGGLE_OWNER
     assert metadata["slug"] == MODEL_SLUG
 
@@ -418,8 +421,8 @@ def test_upload_variation_uses_instances_versions_create(monkeypatch, tmp_path: 
     monkeypatch.setenv("KAGGLE_TOKEN", "owner:key")
     monkeypatch.setattr(
         kaggle_publisher,
-        "ensure_model_public",
-        lambda handle: {"handle": handle, "visibility": "public", "repaired": False},
+        "ensure_model_private",
+        lambda handle: {"handle": handle, "visibility": "private", "repaired": False},
     )
     commands: list = []
     _fake_run_ok(monkeypatch, commands)
@@ -456,8 +459,8 @@ def test_upload_variation_omits_notes_flag_when_no_notes(monkeypatch, tmp_path: 
     monkeypatch.setenv("KAGGLE_TOKEN", "owner:key")
     monkeypatch.setattr(
         kaggle_publisher,
-        "ensure_model_public",
-        lambda handle: {"handle": handle, "visibility": "public", "repaired": False},
+        "ensure_model_private",
+        lambda handle: {"handle": handle, "visibility": "private", "repaired": False},
     )
     commands: list = []
     _fake_run_ok(monkeypatch, commands)
@@ -485,8 +488,8 @@ def test_upload_variation_first_publish_creates_missing_instance(
     monkeypatch.setenv("KAGGLE_TOKEN", "owner:key")
     monkeypatch.setattr(
         kaggle_publisher,
-        "ensure_model_public",
-        lambda handle: {"handle": handle, "visibility": "public", "repaired": False},
+        "ensure_model_private",
+        lambda handle: {"handle": handle, "visibility": "private", "repaired": False},
     )
     commands: list = []
     created_metadata: dict = {}
@@ -521,8 +524,8 @@ def test_upload_variation_existing_instance_no_spurious_create(
     monkeypatch.setenv("KAGGLE_TOKEN", "owner:key")
     monkeypatch.setattr(
         kaggle_publisher,
-        "ensure_model_public",
-        lambda handle: {"handle": handle, "visibility": "public", "repaired": False},
+        "ensure_model_private",
+        lambda handle: {"handle": handle, "visibility": "private", "repaired": False},
     )
     commands: list = []
     _fake_run_ok(monkeypatch, commands)
@@ -596,12 +599,12 @@ def test_upload_variation_falls_back_to_kagglehub(monkeypatch, tmp_path: Path):
     )
     monkeypatch.setattr(
         kaggle_publisher,
-        "ensure_model_public",
-        lambda handle: {"handle": handle, "visibility": "public", "repaired": False},
+        "ensure_model_private",
+        lambda handle: {"handle": handle, "visibility": "private", "repaired": False},
     )
     result = upload_variation("qlora-sft-v1", model_dir, complete_provenance())
     assert result["method"] == "kagglehub"
-    assert result["visibility"]["visibility"] == "public"
+    assert result["visibility"]["visibility"] == "private"
 
 
 def test_upload_via_kagglehub_uses_four_part_handle(monkeypatch, tmp_path: Path):

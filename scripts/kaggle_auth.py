@@ -107,6 +107,23 @@ def configure_kaggle_auth() -> dict:
         RuntimeError: If no usable credential is available.
     """
     token = os.environ.get("KAGGLE_TOKEN", "").strip()
+    if not token and not (os.environ.get("KAGGLE_USERNAME") and os.environ.get("KAGGLE_KEY")):
+        # Inside Kaggle notebooks, GitHub Secrets are absent; check Kaggle User Secrets.
+        try:
+            from kaggle_secrets import UserSecretsClient  # noqa: PLC0415
+
+            client = UserSecretsClient()
+            secret_token = (client.get_secret("KAGGLE_TOKEN") or "").strip()
+            if secret_token:
+                token = secret_token
+            else:
+                sec_user = (client.get_secret("KAGGLE_USERNAME") or "").strip()
+                sec_key = (client.get_secret("KAGGLE_KEY") or "").strip()
+                if sec_user and sec_key:
+                    os.environ["KAGGLE_USERNAME"] = sec_user
+                    os.environ["KAGGLE_KEY"] = sec_key
+        except Exception:
+            pass
 
     if token:
         parsed = None

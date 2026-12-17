@@ -1,38 +1,23 @@
 # Training data
 
-## What the model learns from
-
-Qwen3.8-27B-akarui learns from competition-solving trajectories
-rather than memorised notebooks: structured records of a competition
-task, the reasoning behind an approach, the code that was written,
-what happened when it ran, how it was debugged, and the measured
-validation score.
+`Qwen3.8-27B-akarui` trains on structured competition-solving trajectories (task, reasoning, executable code, sandbox output, debugging steps, and measured validation score) rather than memorized notebooks.
 
 ## Dataset versions
 
-No dataset version has been assembled yet. When one is, it is
-recorded here with its version, record counts, source list, and
-SHA-256 hash, and its manifest is stored under `data/manifests/`.
+| Version | Rows | Source | Manifest |
+| --- | --- | --- | --- |
+| `v0` | 12 | Internally generated synthetic competition tasks (Apache 2.0) | `data/manifests/v0.json` |
+| `v1` | 71 | `v0` + weekly synthetic batch `2026-W51` (59 rows) | `data/manifests/v1.json` |
 
-## Sources
+New batches are generated every Tuesday by `.github/workflows/weekly-data.yml` and appended to `data/train.jsonl` with updated manifests and SHA-256 hashes.
 
-Only legally accessible, appropriately licensed material:
+## Permitted sources
 
-- Kaggle public competition descriptions.
-- Public competition datasets where redistribution and training use
-  are permitted.
-- Public notebooks and solution discussions where licensing permits.
-- Public GitHub machine-learning repositories with compatible licenses.
-- Hugging Face datasets with compatible terms.
-- Internally generated synthetic competition tasks.
-- Original execution trajectories produced by Akarui.
+- Internally generated synthetic competition tasks and Akarui execution trajectories.
+- Public Kaggle competition descriptions, datasets, notebooks, and discussions where licensing permits training use.
+- Public GitHub ML repos and Hugging Face datasets with compatible licenses.
 
-Each source is recorded in the dataset manifest with its URL,
-license, SHA-256, collection date, and filtering decisions.
-
-## Categories
-
-Initial sampling targets (not hard quotas):
+## Target category mix
 
 | Category | Target |
 | --- | --- |
@@ -44,23 +29,7 @@ Initial sampling targets (not hard quotas):
 | Ensembling and post-processing | 10% |
 | Competition submission workflows | 5% |
 
-## Exclusions
+## Exclusions and format
 
-The following are **never** included in training data:
-
-- Private competition data or hidden test labels.
-- Private notebooks or leaked solutions.
-- Restricted datasets.
-- Future leaderboard information.
-- The 12 held-out benchmark competitions listed in
-  `evaluation/benchmark_manifest.json`.
-
-Leakage checks (`src/evaluation/leakage_detection.py`) verify the
-held-out competitions are absent before any evaluation run is
-accepted.
-
-## Format
-
-One JSON object per line (JSONL), conforming to
-`data/schemas/trajectory.schema.json`. See `data/README.md` for the
-field list, manifest rules, and licensing rules.
+- Never includes private competition data, hidden test labels, private notebooks, leaked solutions, restricted datasets, future leaderboard data, or any of the 12 held-out benchmark competitions in `evaluation/benchmark_manifest.json` (enforced by `src/evaluation/leakage_detection.py`).
+- Stored as JSONL matching `data/schemas/trajectory.schema.json`. See `data/README.md` for schema and weekly generation details.

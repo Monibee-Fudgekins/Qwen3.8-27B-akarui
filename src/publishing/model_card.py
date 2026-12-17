@@ -2,7 +2,7 @@
 
 :func:`render_model_card` fills the model-card template from a
 context dict. Only verified values are rendered as facts; anything
-not yet measured is rendered as "Not yet measured" — the template
+not yet measured is rendered as "Not yet measured". The template
 never invents a score, a benchmark result, or a capability claim.
 """
 
@@ -25,7 +25,7 @@ _TEMPLATE = """# Qwen3.8-27B-akarui
 - **Context length:** 262,144 native tokens
 - **Framework:** PyTorch
 - **Project repository:** https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui
-- **Published on:** Kaggle Models (owner: monibeefudgekins)
+- **Published on:** Kaggle Models (private, owner: monibeefudgekins)
 - **Release version:** {release_version}
 
 ## Intended use
@@ -45,13 +45,13 @@ to train on private competition data, leaked solutions, or restricted datasets.
 
 ## Training method
 
-- **Stage 1 — Supervised fine-tuning:** QLoRA, 4-bit NF4, double quantisation,
-  BF16 compute, LoRA rank 32, alpha 64, dropout 0.05, learning rate 1e-4 (initial
-  experimental value), cosine schedule, 3% warmup, gradient checkpointing.
-- **Stage 2 — Direct Preference Optimisation:** preference pairs built only from
-  verified execution results; never from another LLM's opinion alone.
-- **Stage 3 — GRPO (experimental):** candidate solutions executed in isolation and
-  rewarded on measured performance. Not required for the initial public release.
+- **Stage 1 (Supervised fine-tuning):** QLoRA, 4-bit NF4, double quantisation,
+  BF16 compute, LoRA rank 32, alpha 64, dropout 0.05, learning rate 1e-4,
+  cosine schedule, 3% warmup, gradient checkpointing.
+- **Stage 2 (Direct Preference Optimisation):** preference pairs built only from
+  verified execution results, never from another LLM's opinion alone.
+- **Stage 3 (GRPO, experimental):** candidate solutions executed in isolation and
+  rewarded on measured performance. Not required for the initial release.
 
 Training starts from the pinned Qwen3.8-27B base revision on every cycle; weekly
 candidates are trained from the pinned base on the current approved dataset, never
@@ -76,8 +76,7 @@ excluded.
 
 A candidate is promoted only when it improves on the current champion under the
 evaluation protocol in `evaluation/evaluation_protocol.md` without unacceptable
-regressions. A candidate that does not improve stays unpublished or is marked
-experimental.
+regressions. Failing candidates stay unpublished (`stay_private`).
 
 ## Adapter vs merged release
 

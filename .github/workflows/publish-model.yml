@@ -1,14 +1,11 @@
-# Publish Model — manual, gated publication to Kaggle Models.
+# Publish Model: manual, gated publication to private Kaggle Models.
 #
 # Publication requires BOTH:
-#   1. A manual approval: the dispatcher must set confirm_gates_passed to
-#      true, confirming the evaluation results were reviewed.
-#   2. An automated gate: scripts/verify_release.py must exit 0, proving
-#      the provenance manifest is complete and the candidate passes the
-#      promotion gates against the champion in configs/evaluation.yaml.
+#   1. Manual approval: confirm_gates_passed set to true.
+#   2. Automated gate: scripts/verify_release.py exits 0.
 #
-# If either check fails the workflow stops before any upload. Previous
-# stable versions are never overwritten or deleted.
+# Previous versions are never overwritten or deleted, and the Kaggle Model
+# is kept private.
 
 name: Publish Model
 
@@ -21,6 +18,10 @@ on:
       model_version:
         description: "Model variation version label (e.g. qlora-sft-v1)"
         required: true
+      adapter_dir:
+        description: "Adapter directory path (or leave empty to download from Kaggle training kernel output)"
+        required: false
+        default: ""
       provenance:
         description: "Provenance manifest path"
         required: false
@@ -55,7 +56,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install pyyaml kaggle kagglehub six
 
       - name: Require manual approval
         if: ${{ inputs.confirm_gates_passed != true }}
@@ -63,6 +64,28 @@ jobs:
           echo "Publication refused: confirm_gates_passed was not set to true."
           echo "Review the evaluation results, then re-dispatch with the approval set."
           exit 1
+
+      - name: Configure Kaggle CLI auth
+        run: python -c "import sys; sys.path.insert(0, 'scripts'); from kaggle_auth import configure_kaggle_auth; print(configure_kaggle_auth())"
+        env:
+          KAGGLE_TOKEN: ${{ secrets.KAGGLE_TOKEN }}
+
+      - name: Resolve adapter directory
+        id: adapter
+        run: |
+          ADAPTER="${{ inputs.adapter_dir }}"
+          if [ -z "$ADAPTER" ]; then
+            kaggle kernels output monibeefudgekins/akarui-sft-training -p output/adapter
+            MANIFEST="$(find output/adapter -name training_manifest.json | head -1)"
+            if [ -z "$MANIFEST" ]; then
+              echo "::error::training_manifest.json not found in Kaggle training kernel output"
+              exit 1
+            fi
+            ADAPTER="$(dirname "$MANIFEST")"
+          fi
+          echo "dir=$ADAPTER" >> "$GITHUB_OUTPUT"
+        env:
+          KAGGLE_TOKEN: ${{ secrets.KAGGLE_TOKEN }}
 
       - name: Verify release gates
         run: |
@@ -72,10 +95,13 @@ jobs:
             --champion "${{ inputs.champion_results }}" \
             --config configs/evaluation.yaml
 
-      - name: Publish to Kaggle Models
+      - name: Publish to Kaggle Models (private)
         run: |
           python scripts/publish_kaggle.py \
             --provenance "${{ inputs.provenance }}" \
+            --evaluation "${{ inputs.evaluation_results }}" \
+            --champion "${{ inputs.champion_results }}" \
+            --adapter "${{ steps.adapter.outputs.dir }}" \
             --release-version "${{ inputs.release_version }}" \
             --model-version "${{ inputs.model_version }}"
         env:

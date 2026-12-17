@@ -55,19 +55,15 @@ LICENSE_NAME = "apache-2.0"
 # (see docs/models_metadata.md); LICENSE_NAME is the slug form kept
 # in the legacy ``licenses`` list below.
 LICENSE_NAME_DOCS = "Apache 2.0"
-# Kaggle defaults a new model to private; this project publishes
-# public models only, so the metadata always carries isPrivate False.
-MODEL_IS_PRIVATE = False
+# Kaggle Models for Akarui must stay private (only the GitHub repo is public).
+MODEL_IS_PRIVATE = True
 KAGGLE_MODEL_URL = f"https://www.kaggle.com/models/{KAGGLE_OWNER}/{MODEL_SLUG}"
-# Last resort when no programmatic visibility control is available
-# (no CLI, no kaggle library): the exact manual step. The Kaggle UI
-# labels for this step have not been verified against the live site.
-MANUAL_MAKE_PUBLIC_STEP = (
+MANUAL_MAKE_PRIVATE_STEP = (
     f"Open {KAGGLE_MODEL_URL}, open the model settings, set the "
-    "model visibility to Public and save, then verify with "
+    "model visibility to Private and save, then verify with "
     f"`kaggle models get {KAGGLE_OWNER}/{MODEL_SLUG} -p <dir>` and "
     'confirm the downloaded model-metadata.json contains '
-    '"isPrivate": false.'
+    '"isPrivate": true.'
 )
 
 DEFAULT_TAGS = [
@@ -232,7 +228,7 @@ def configure_kaggle_auth() -> dict[str, str]:
     RuntimeError
         If ``KAGGLE_TOKEN`` is not set in the environment.
     """
-    token = os.environ.get("KAGGLE_TOKEN")
+    token = os.environ.get("KAGGLE_TOKEN", "").strip()
     if not token:
         raise RuntimeError(
             "KAGGLE_TOKEN is not set. Add it under GitHub repository "
@@ -240,7 +236,18 @@ def configure_kaggle_auth() -> dict[str, str]:
             "supplied in chat or committed to the repository."
         )
     env = dict(os.environ)
-    if ":" in token:
+    if token.startswith("{"):
+        parsed = None
+        try:
+            parsed = json.loads(token)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict) and parsed.get("username") and parsed.get("key"):
+            env["KAGGLE_USERNAME"] = str(parsed["username"])
+            env["KAGGLE_KEY"] = str(parsed["key"])
+        else:
+            env["KAGGLE_API_TOKEN"] = token
+    elif ":" in token:
         username, key = token.split(":", 1)
         env["KAGGLE_USERNAME"] = username
         env["KAGGLE_KEY"] = key
@@ -359,7 +366,7 @@ def _kaggle_api():
         raise RuntimeError(
             "cannot verify model visibility: neither the kaggle CLI "
             "nor the kaggle Python library is available; "
-            f"manual step: {MANUAL_MAKE_PUBLIC_STEP}"
+            f"manual step: {MANUAL_MAKE_PRIVATE_STEP}"
         ) from exc
     env = configure_kaggle_auth()
     os.environ.update(env)
@@ -419,37 +426,24 @@ def get_model_is_private(handle: str) -> bool:
     return bool(api.model_get(handle).is_private)
 
 
-def ensure_model_public(
+def ensure_model_private(
     handle: str | None = None,
 ) -> dict:
-    """Verify the model is public; repair it if it is private.
+    """Verify the Kaggle model is private; repair it if it is public.
 
-    Reads the model's visibility back from Kaggle
-    (:func:`get_model_is_private`). When the model is already
-    public, nothing is changed. When it is private — which is what
-    kagglehub's ``model_upload`` produces, since it creates a
-    missing model with ``isPrivate: True`` and offers no visibility
-    parameter — the model is flipped to public with
-    ``kaggle models update -p <dir>`` from a minimal metadata file
-    carrying ``isPrivate: false`` (the CLI's ``model_update`` puts
-    ``isPrivate`` in the update mask, so only visibility changes),
-    or with the Kaggle library's ``model_update`` when the CLI is
-    absent. The visibility is read back again afterwards.
-
-    Returns ``{"handle": ..., "visibility": "public", "repaired":
-    bool}``. Raises RuntimeError when the model is still private
-    after the repair, or when visibility cannot be determined —
-    the publish must then be treated as failed, and the error
-    message carries the manual step.
+    Reads the model's visibility back from Kaggle (:func:`get_model_is_private`).
+    When already private, nothing changes. When public, flips it to private via
+    ``kaggle models update`` (or the Kaggle API library) and re-verifies.
+    Raises RuntimeError if the model remains public or visibility cannot be read.
     """
     handle = handle or f"{KAGGLE_OWNER}/{MODEL_SLUG}"
-    if not get_model_is_private(handle):
-        return {"handle": handle, "visibility": "public", "repaired": False}
+    if get_model_is_private(handle):
+        return {"handle": handle, "visibility": "private", "repaired": False}
     owner, slug = handle.split("/", 1)
     with tempfile.TemporaryDirectory() as tmpdir:
         (Path(tmpdir) / "model-metadata.json").write_text(
             json.dumps(
-                {"ownerSlug": owner, "slug": slug, "isPrivate": False},
+                {"ownerSlug": owner, "slug": slug, "isPrivate": True},
                 indent=2,
             )
         )
@@ -463,19 +457,19 @@ def ensure_model_public(
             )
             if result.returncode != 0:
                 raise RuntimeError(
-                    f"could not make model {handle} public: "
+                    f"could not make model {handle} private: "
                     f"`kaggle models update` failed: "
                     f"{result.stderr.strip() or result.stdout.strip()}; "
-                    f"manual step: {MANUAL_MAKE_PUBLIC_STEP}"
+                    f"manual step: {MANUAL_MAKE_PRIVATE_STEP}"
                 )
         else:
             _kaggle_api().model_update(tmpdir)
-    if get_model_is_private(handle):
+    if not get_model_is_private(handle):
         raise RuntimeError(
-            f"model {handle} is still private after the visibility "
-            f"update; manual step: {MANUAL_MAKE_PUBLIC_STEP}"
+            f"model {handle} is still public after the visibility "
+            f"update; manual step: {MANUAL_MAKE_PRIVATE_STEP}"
         )
-    return {"handle": handle, "visibility": "public", "repaired": True}
+    return {"handle": handle, "visibility": "private", "repaired": True}
 
 
 def _require_complete_provenance(provenance: dict | None) -> None:
@@ -546,10 +540,10 @@ def upload_variation(
 
     cli_result = _upload_via_cli(handle, variation, model_dir, env, version_notes=version_notes)
     if cli_result is not None:
-        cli_result["visibility"] = ensure_model_public(handle)
+        cli_result["visibility"] = ensure_model_private(handle)
         return cli_result
     hub_result = _upload_via_kagglehub(handle, variation, model_dir, version_notes=version_notes)
-    hub_result["visibility"] = ensure_model_public(handle)
+    hub_result["visibility"] = ensure_model_private(handle)
     return hub_result
 
 

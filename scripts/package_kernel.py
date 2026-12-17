@@ -97,7 +97,7 @@ HELD_OUT_FALLBACK = [
     "store-sales-time-series-forecasting",
     "nlp-getting-started",
     "petfinder-pawpularity-score",
-    "tabular-playground-series-jan-2024",
+    "playground-series-s4e1",
     "forest-cover-type-prediction",
     "bike-sharing-demand",
     "commonlitreadabilityprize",

@@ -141,8 +141,9 @@ jobs:
           if [ -z "$EVAL_RESULTS" ]; then echo "missing_results=true" >> "$GITHUB_OUTPUT"; echo "error: evaluation-results.json not found in eval kernel output"; exit 1; fi
           echo "eval_results=$EVAL_RESULTS" >> "$GITHUB_OUTPUT"
           if [ "$MODE" = "candidate" ]; then
-            ADAPTER_DIR="$(dirname "$(find output/adapter -name training_manifest.json | head -1)")"
-            if [ -z "$ADAPTER_DIR" ]; then echo "error: training_manifest.json not found in training kernel output"; exit 1; fi
+            MANIFEST="$(find output/adapter -name training_manifest.json | head -1)"
+            if [ -z "$MANIFEST" ]; then echo "error: training_manifest.json not found in training kernel output"; exit 1; fi
+            ADAPTER_DIR="$(dirname "$MANIFEST")"
             echo "adapter_dir=$ADAPTER_DIR" >> "$GITHUB_OUTPUT"
           fi
         env:
@@ -233,4 +234,5 @@ jobs:
             fi
           done
           git diff --cached --quiet || git commit -m "chore: record weekly gate decision $(date -u +%Y-%m-%d)"
+          git pull --rebase origin main
           git push

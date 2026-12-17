@@ -1,27 +1,22 @@
-# Evaluate Model — manual evaluation of a base model or adapter.
+# Evaluate Model: manual dispatch of the Kaggle GPU evaluation kernel.
 #
-# Runs scripts/evaluate.py against the benchmark in
-# evaluation/benchmark_manifest.json and writes the results JSON. The
-# results artifact is what scripts/verify_release.py compares against the
-# champion when deciding promotion. Evaluation alone never publishes.
+# GitHub-hosted runners have no GPU and cannot load Qwen3.8-27B (27B).
+# This workflow packages and submits the evaluation kernel to Kaggle GPU
+# (submit-only). Collect results through Check Akarui Training or Kaggle.
 
 name: Evaluate Model
 
 on:
   workflow_dispatch:
     inputs:
-      model:
-        description: "Model to evaluate: 'base' or a path to a LoRA adapter directory"
+      mode:
+        description: "'base' (measure pinned base model) or 'candidate' (measure latest trained adapter)"
         required: true
         default: "base"
-      config:
-        description: "Evaluation config file"
-        required: false
-        default: "configs/evaluation.yaml"
-      output:
-        description: "Results JSON path (artifact)"
-        required: false
-        default: "evaluation/results.json"
+        type: choice
+        options:
+          - base
+          - candidate
 
 permissions:
   contents: read
@@ -29,6 +24,7 @@ permissions:
 jobs:
   evaluate:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -39,13 +35,22 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install pyyaml kaggle six
 
-      - name: Run evaluation
-        run: python scripts/evaluate.py --config "${{ inputs.config }}" --model "${{ inputs.model }}" --output "${{ inputs.output }}"
+      - name: Configure Kaggle CLI auth
+        run: python -c "import sys; sys.path.insert(0, 'scripts'); from kaggle_auth import configure_kaggle_auth; print(configure_kaggle_auth())"
+        env:
+          KAGGLE_TOKEN: ${{ secrets.KAGGLE_TOKEN }}
 
-      - name: Upload results artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: evaluation-results
-          path: ${{ inputs.output }}
+      - name: Package and submit Kaggle eval kernel
+        run: |
+          MODE="${{ inputs.mode }}"
+          if [ "$MODE" = "base" ]; then
+            KERNEL="monibeefudgekins/akarui-eval-baseline"
+          else
+            KERNEL="monibeefudgekins/akarui-eval-candidate"
+          fi
+          python scripts/package_eval_kernel.py --mode "$MODE" --out kernels/eval
+          python scripts/trigger_kaggle.py --notebook-dir kernels/eval --kernel "$KERNEL" --run-record output/kaggle-eval-run.json --submit-only
+        env:
+          KAGGLE_TOKEN: ${{ secrets.KAGGLE_TOKEN }}

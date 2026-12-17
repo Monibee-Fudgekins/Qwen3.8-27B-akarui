@@ -1,26 +1,21 @@
 # Release history
 
-Versioned history of Qwen3.8-27B-akarui releases. Kaggle model
-versions increment with each published variation version; repository
-versions use semantic versioning.
+Repository versions use semantic versioning (managed by `release-please`); private Kaggle Model versions increment on each promoted variation.
 
-## 0.1.0 — Initial infrastructure (unreleased model)
+## Repository 0.2.0 (current; no promoted model yet)
 
-- Repository created; project structure, configurations, and CI
-  implemented.
-- No model has been trained or published yet.
-- No dataset version has been assembled yet.
-- No baseline or benchmark results have been measured.
+- Automated weekly data generation (`weekly-data.yml`) assembled `data/train.jsonl` `v0` (12 rows) and `v1` (71 rows) with manifests under `data/manifests/`.
+- Automated Kaggle training and eval orchestration (`weekly-training.yml`, `check-training.yml`) and private Kaggle Model enforcement are in place.
+- No model has been promoted yet (awaiting first measured base-model baseline).
 
-## Future releases
+## Repository 0.1.0
 
-- **0.2.0:** First validated SFT adapter (planned; requires a
-  completed training run, a passing evaluation, and a complete
-  provenance manifest).
-- **0.3.0:** First DPO-enhanced candidate (planned).
-- **1.0.0:** First stable competition-solving release (planned).
+- Initial repository structure, training/eval configs, schemas, and CI checks.
 
-A release is added here only when it has actually shipped. Weekly
-candidates that fail the promotion gates are not listed as releases;
-their gate decisions are recorded in `releases/gate-decisions/` and
-the champion (once one exists) in `evaluation/champion_results.json`.
+## Planned model milestones
+
+- **First SFT adapter (`qlora-sft-v1`):** requires a measured baseline, completed training run, passing promotion gate, and validated `provenance.json`.
+- **DPO candidate:** preference pairs built from verified execution outcomes.
+- **Stable 1.0.0:** validated competition-solving release.
+
+Failing candidates are never listed as releases; their gate outcomes are recorded in `releases/gate-decisions/`.

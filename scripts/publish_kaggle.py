@@ -59,7 +59,7 @@ from src.publishing.kaggle_publisher import (  # noqa: E402
     build_model_metadata as build_kaggle_model_metadata,
     build_variation_metadata as build_kaggle_variation_metadata,
     ensure_instance_exists,
-    ensure_model_public,
+    ensure_model_private,
 )
 
 KAGGLE_MODEL_URL = f"https://www.kaggle.com/models/{KAGGLE_OWNER}/{MODEL_SLUG}"
@@ -378,19 +378,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: kagglehub upload also failed: {hub_error}", file=sys.stderr)
             return 1
 
-    # The model must be public: kagglehub creates a missing model
-    # private and the CLI path relies on the staged metadata, so
-    # read the visibility back and repair it if needed. A model
-    # that cannot be verified public is a failed publication.
+    # Verify the Kaggle model stays private.
     try:
-        visibility = ensure_model_public(f"{KAGGLE_OWNER}/{MODEL_SLUG}")
+        visibility = ensure_model_private(f"{KAGGLE_OWNER}/{MODEL_SLUG}")
     except RuntimeError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     if visibility["repaired"]:
-        print("Model was private after upload; visibility repaired to public.")
+        print("Model was public after upload; visibility repaired to private.")
     print(f"Published: {KAGGLE_MODEL_URL} (release {args.release_version})")
-    print(f"Visibility verified: public ({KAGGLE_MODEL_URL})")
+    print(f"Visibility verified: private ({KAGGLE_MODEL_URL})")
     return 0
 
 

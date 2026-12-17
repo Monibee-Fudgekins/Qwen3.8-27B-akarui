@@ -1,80 +1,32 @@
-# Packaged eval kernel — `kernels/eval/`
+# Packaged eval kernel (`kernels/eval/`)
 
-Build artifact, not a commit. Rebuilt by `scripts/package_eval_kernel.py`
-(and by the weekly workflow at trigger time) from the repo. Do not
-hand-edit files here; edit the repo sources and re-package. Exception:
-this README is committed documentation of the directory and is
-preserved across rebuilds by the packager.
+Build directory generated at push time by `scripts/package_eval_kernel.py` (git-ignored except for this README, which the packager preserves). Do not hand-edit generated files here.
 
-## Layout
+## How it runs on Kaggle
 
-```
-kernels/eval/
-├── 07_evaluation.ipynb   # code_file: the evaluation notebook
-├── kernel-metadata.json  # id monibeefudgekins/akarui-eval-candidate (or -baseline)
-├── eval-mode.json        # {"mode": "candidate"|"base"}
-├── packaging-manifest.json
-├── src/                  # training, data, evaluation, agent code
-├── scripts/              # evaluate.py, verify_release.py, ...
-├── configs/              # evaluation.yaml, ...
-├── evaluation/           # benchmark manifest + protocol
-├── data/train.jsonl      # training file copy (leakage check only)
-└── requirements-kaggle.txt
-```
+Evaluation requires a GPU for the 27B model and runs separately from the 10h training kernel. Because `kaggle kernels push` uploads only `07_evaluation.ipynb`:
 
-## Why a separate eval kernel
+- `package_eval_kernel.py` bakes the requested mode (`base` or `candidate`) directly into `07_evaluation.ipynb` and writes `kernel-metadata.json` (`monibeefudgekins/akarui-eval-baseline` or `monibeefudgekins/akarui-eval-candidate`, both private).
+- At runtime on Kaggle, the notebook clones this public GitHub repo, installs `requirements-kaggle.txt`, and runs `scripts/evaluate.py`.
+- In `candidate` mode, `kernel_sources` mounts `monibeefudgekins/akarui-sft-training` under `/kaggle/input/`, where notebook 07 locates `adapter_config.json`.
+- To download benchmark competitions inside Kaggle, attach `KAGGLE_TOKEN` (or `KAGGLE_USERNAME` and `KAGGLE_KEY`) as Kaggle User Secrets to both eval kernels and accept competition rules on kaggle.com.
 
-Evaluation needs the 27B model loaded on a GPU. The GitHub-hosted
-runner has no GPU, and the training kernel is already budgeted to
-~10h of Kaggle's 12h kill limit with no room for a 12-competition
-eval. So evaluation runs in its own Kaggle kernel, triggered and
-polled by the same `scripts/trigger_kaggle.py` pattern as training:
+## Packaging and submitting
 
 ```bash
-# Candidate mode: evaluate the trained adapter
-python scripts/package_eval_kernel.py --mode candidate --out kernels/eval
-python scripts/trigger_kaggle.py --notebook-dir kernels/eval \
-    --kernel monibeefudgekins/akarui-eval-candidate \
-    --run-record output/kaggle-eval-run.json
-
-# Base mode: measure the base model (how the baseline gets measured;
-# the scheduled weekly run does this by itself until a baseline exists)
-python scripts/package_eval_kernel.py --mode base --out kernels/eval
-python scripts/trigger_kaggle.py --notebook-dir kernels/eval \
+# Base model evaluation (for baseline measurement)
+python3 scripts/package_eval_kernel.py --mode base --out kernels/eval
+python3 scripts/trigger_kaggle.py --notebook-dir kernels/eval \
     --kernel monibeefudgekins/akarui-eval-baseline \
-    --run-record output/kaggle-eval-run.json
+    --run-record output/kaggle-eval-run.json --submit-only
+
+# Candidate adapter evaluation
+python3 scripts/package_eval_kernel.py --mode candidate --out kernels/eval
+python3 scripts/trigger_kaggle.py --notebook-dir kernels/eval \
+    --kernel monibeefudgekins/akarui-eval-candidate \
+    --run-record output/kaggle-eval-run.json --submit-only
 ```
 
-## How the candidate adapter reaches the eval kernel
+## Outputs and quota
 
-Candidate mode sets `kernel_sources` to the training kernel
-(`monibeefudgekins/akarui-sft-training`), so the training kernel's
-output (the adapter) is mounted under `/kaggle/input/`. Notebook 07
-resolves the adapter by searching `/kaggle/input/` for
-`adapter_config.json` (falling back to `$ADAPTER_DIR`, then
-`output/akarui-sft-v0`). The exact mount path is verified on the
-first live run (Mon 2026-11-23); if Kaggle mounts it elsewhere, the
-glob in notebook 07 is the one place to fix.
-
-## What the kernel writes
-
-`output/evaluation-results.json` — the candidate (or base) evaluation
-summary the promotion gate reads. Download it after the kernel
-completes (`kaggle kernels output <slug> -p output/eval`), then:
-
-```bash
-# Baseline: record the measured base score (first time only)
-python scripts/record_baseline.py --evaluation output/eval/evaluation-results.json
-
-# Candidate: gate, and promote only on a pass
-python scripts/evaluate_and_promote.py \
-    --evaluation output/eval/evaluation-results.json \
-    --provenance output/provenance.json --adapter output/adapter
-```
-
-## Quota
-
-The eval kernel draws from the same 30h/week Kaggle GPU quota as
-training. Its runtime is unmeasured until the first live run; if the
-eval kernel is killed or errors, no results file exists, the gate
-fails closed, and the candidate stays private.
+The kernel writes `output/evaluation-results.json`. `check-training.yml` polls every 6 hours, downloads the output on completion, and runs `scripts/record_baseline.py` (`base` mode) or `scripts/evaluate_and_promote.py` (`candidate` mode). Eval draws from Kaggle's 30h/week shared GPU quota; any failure leaves the gate closed and keeps the candidate unpublished.
