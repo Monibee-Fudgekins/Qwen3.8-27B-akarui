@@ -5,6 +5,32 @@ format follows Keep a Changelog; the repository uses semantic
 versioning and Kaggle model versions increment per published
 variation version.
 
+## [0.3.0](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/compare/v0.2.0...v0.3.0) (2026-12-17)
+
+
+### Features
+
+* **data:** weekly job that adds scored training rows ([#25](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/issues/25)) ([d44ba27](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/d44ba27f0a0ed983dfa5694f82baa506f029ab5c))
+* measure the baseline automatically on the weekly schedule ([#24](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/issues/24)) ([8a32fba](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/8a32fbafc9bff6fd377212e7647a482ac96c087c))
+
+
+### Bug Fixes
+
+* cap SFT max_steps at 90 to fit the 10h guard at the measured 381 s/step ([180d62a](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/180d62a71e153daf278f7269f07082edf7f15af5))
+* enforce private Kaggle model, fix eval bugs, and update docs ([20b8eb2](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/20b8eb21921c2e7d3716a7db253c9b0a5be9ba65))
+* force fla GDN chunk_size 32 so the backward fits the T4's shared memory ([a2d1b10](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/a2d1b102c5af8082b58d9cb8f03c43bc26ba80e7))
+* force trl chunked log-prob onto torch tiles (Triton launch fails across GPUs) ([3a1c889](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/3a1c889b82e2e8dc222bad822bb5c20a9dd68e46))
+* fused LM head needs fp32 projection on T4 (CC 7.5) ([e5cf954](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/e5cf95443ab8121a791a68dbf2b3a26393496b45))
+* isolate weekly data test week, fail closed on exit-0 Kaggle push refusals, and protect pinned ML deps ([4fd878d](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/4fd878d9a7cbc282bf743354a32e473b4209e15c))
+* keep validation answers out of the benchmark working directory ([#27](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/issues/27)) ([b627af8](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/b627af883f4b726cc20ad9ba511762a6ec63dc26))
+* pin torchaudio 2.11.1 (CUDA 13.2) to match torch 2.15.0 ([8eecd17](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/8eecd176728be43b918ec731e7a53c4aef2c9070))
+* place LM head on trainer device, add first-step hang markers ([f469309](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/f46930932dd3efc0582ff35211fcce019a6242d1))
+* read a cancelled Kaggle kernel as failed and commit the finished cycle ([#26](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/issues/26)) ([b794467](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/b7944676c57a5db41db46a01ae7ce1d345dbcc45))
+* require flash-linear-attention for GatedDeltaNet, add step-1 phase markers ([98ac189](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/98ac1895b9167396b1355204aa0c40e8a58ea384))
+* return trainer loss on the Trainer's device (split model) ([efd4101](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/efd4101ece3be02a47a9516e733c47be910e088b))
+* shrink chunked logprob tile to 8192 to fit backward on cuda:0 ([cece1f9](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/cece1f929407d0791d9997af5815ec7d50b1ae83))
+* warmup_ratio removed in transformers 5.x — convert to warmup_steps ([40f8d39](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/commit/40f8d39ded5b9092b6c82ec54acec5ae13f8a38e))
+
 ## [0.2.0](https://github.com/Monibee-Fudgekins/Qwen3.8-27B-akarui/compare/v0.1.0...v0.2.0) (2026-12-10)
 
 
