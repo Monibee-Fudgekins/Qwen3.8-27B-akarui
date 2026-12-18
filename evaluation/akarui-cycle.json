@@ -1,8 +1,9 @@
 {
-  "cycle": "2026-12-16",
-  "mode": "base",
-  "phase": "idle",
-  "reason": "skipped_quota",
-  "dispatched_at": "2026-12-16T18:28:32.458456+00:00",
-  "updated_at": "2026-12-16T18:28:32.458456+00:00"
+  "cycle": "2026-12-18",
+  "mode": "candidate",
+  "phase": "training",
+  "train_kernel": "monibeefudgekins/akarui-sft-training",
+  "eval_kernel": "monibeefudgekins/akarui-eval-candidate",
+  "dispatched_at": "2026-12-18T04:22:29.480653+00:00",
+  "updated_at": "2026-12-18T04:22:29.480653+00:00"
 }
