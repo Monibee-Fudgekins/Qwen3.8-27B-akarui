@@ -451,11 +451,18 @@ def _mark_loss_call(original_loss, moved_loss, target, inputs=None) -> None:
     _LOSS_MARKER["calls"] += 1
     n = _LOSS_MARKER["calls"]
     copied = original_loss.device != target
-    if n <= 4 or n % 200 == 0:
+    if n <= _VERBOSE_CALLS or n % 200 == 0:
+        tokens = ""
+        try:
+            if isinstance(inputs, dict) and inputs.get("input_ids") is not None:
+                tokens = f", tokens={tuple(inputs['input_ids'].shape)}"
+        except Exception:  # noqa: BLE001 - markers must never break training
+            tokens = ""
         print(
             f"[akarui] compute_loss #{n}: loss on {original_loss.device}, "
             f"target {target}"
-            + (" (copy to trainer device)" if copied else " (already on trainer device)"),
+            + (" (copy to trainer device)" if copied else " (already on trainer device)")
+            + tokens,
             flush=True,
         )
     if n == 1:
@@ -567,6 +574,21 @@ def force_loss_onto_trainer_device() -> None:
         cls.compute_loss = _patched
 
 
+#: Verbose horizon for the flush-markers. The first 10 optimizer steps
+#: (40 micro-batches at grad-accum 4) print every compute_loss /
+#: backward / substep line, and the StepMarkerCallback brackets every
+#: optimizer step through step 15; after that only a heartbeat every
+#: 100 steps (callback) or every 200 calls (loss/backward/substep).
+#: V14 (Dec 12-13, 2026) stalled silently in steps 3-10 with no loss
+#: and no marker, because the old horizon (first 4 calls / step 1
+#: only) went dark after step 2 -- the only expected output before
+#: step 100 was the step-10 loss, so a stall anywhere in steps 3-10
+#: was indistinguishable from slow steps. The wider horizon makes the
+#: next run's progress visible through the first loss print, and the
+#: per-call token counts test whether long rows are slowing steps.
+_VERBOSE_CALLS = 40
+_VERBOSE_STEPS = 15
+
 #: Diagnostic state for the backward wrapper's flush-markers (see
 #: ``arm_training_step_markers``). ``calls`` counts
 #: ``Accelerator.backward`` invocations (one per micro-batch);
@@ -614,15 +636,15 @@ def arm_training_step_markers() -> None:
     def _marked(self, loss, **kwargs):
         _BACKWARD_MARKER["calls"] += 1
         n = _BACKWARD_MARKER["calls"]
-        if n <= 4 or n % 200 == 0:
+        if n <= _VERBOSE_CALLS or n % 200 == 0:
             print(f"[akarui] backward MB#{n} start", flush=True)
         try:
             result = original(self, loss, **kwargs)
         except Exception:
-            if n <= 4 or n % 200 == 0:
+            if n <= _VERBOSE_CALLS or n % 200 == 0:
                 print(f"[akarui] backward MB#{n} raised", flush=True)
             raise
-        if n <= 4 or n % 200 == 0:
+        if n <= _VERBOSE_CALLS or n % 200 == 0:
             print(f"[akarui] backward MB#{n} done (CPU launch complete)", flush=True)
         return result
 
@@ -639,55 +661,75 @@ class StepMarkerCallback(TrainerCallback):
     of an optimizer step -- ``on_pre_optimizer_step`` (after the grad
     clip), ``on_optimizer_step`` (after ``optimizer.step()``) and
     ``on_step_end`` (after ``global_step`` is incremented). Printing
-    on each of those events for the first optimizer step brackets the
-    clip and the optimizer step itself without patching either: a
-    "substep #4 end" line with no "pre-optimizer step" line means the
-    hang is in the clip; a pre-optimizer line with no "optimizer step
-    done" line means the hang is in ``optimizer.step()``; an
-    "optimizer step done" line with no "optimizer step 1 complete"
+    on each of those events for the first fifteen optimizer steps
+    brackets the clip and the optimizer step itself without patching
+    either: a "substep #N end" line with no "pre-optimizer step" line
+    means the hang is in the clip; a pre-optimizer line with no
+    "optimizer step done" line means the hang is in ``optimizer.step()``;
+    an "optimizer step done" line with no "optimizer step N complete"
     line means the hang is in the scheduler/zero-grad bookkeeping.
-    After the first step the callback prints only a heartbeat on every
-    100th step, so it never clutters the log. The prints are plain
+    After step 15 the callback prints only a heartbeat on every 100th
+    step, so it never clutters the log. The prints are plain
     ``print(..., flush=True)`` with no device syncs and no ``.item()``
     calls, so the markers never slow or stall the training path.
+
+    The horizon is fifteen steps (not one) because sft-training v14
+    (Dec 12-13, 2026) stalled silently in steps 3-10: the old
+    step-1-only horizon went dark after step 2 and the only expected
+    output before step 100 was the step-10 loss, so the stall was
+    indistinguishable from slow steps for 3h23m. With this horizon the
+    log shows every optimizer step completing through the first loss
+    print, and a stall's step number is read straight off the log.
     """
 
     def __init__(self) -> None:
         self._substeps = 0
+        # The optimizer step about to run. Tracked explicitly because
+        # transformers calls on_pre_optimizer_step / on_optimizer_step
+        # with global_step still at its PRE-increment value (the count
+        # of completed steps) but on_step_end AFTER the increment, so a
+        # gate on global_step cannot mean the same step in all three
+        # events. (V14, Dec 12-13, 2026: the old _first_step gate,
+        # global_step <= 1, printed step 2's pre-optimizer and
+        # optimizer-step lines but NOT its on_step_end line -- the
+        # missing "optimizer step 2 complete" line was the gate, not
+        # a stall. The next-step counter below makes all four events
+        # print for the same steps.)
+        self._next_step = 1
 
-    def _first_step(self, state) -> bool:
+    def _verbose_step(self, step_number: int) -> bool:
         try:
-            # global_step is the count of *completed* optimizer steps:
-            # it is 0 during step 1's micro-batches and 1 during step
-            # 2's, so <= 1 brackets the first two steps' pre-step
-            # events (step 2's lines are harmless extra bracketing).
-            return state.global_step <= 1
+            return step_number <= _VERBOSE_STEPS
         except Exception:  # noqa: BLE001 - markers must never break training
             return True
 
     def on_substep_end(self, args, state, control, **kwargs):
         self._substeps += 1
         n = self._substeps
-        if n <= 4 or n % 200 == 0:
+        if n <= _VERBOSE_CALLS or n % 200 == 0:
             print(
                 f"[akarui] substep #{n} end (micro-batch backward launched)",
                 flush=True,
             )
 
     def on_pre_optimizer_step(self, args, state, control, **kwargs):
-        if self._first_step(state) or state.global_step % 100 == 0:
+        if self._verbose_step(self._next_step) or state.global_step % 100 == 0:
             print(
                 "[akarui] pre-optimizer step (clip done, optimizer about to step)",
                 flush=True,
             )
 
     def on_optimizer_step(self, args, state, control, **kwargs):
-        if self._first_step(state) or state.global_step % 100 == 0:
+        if self._verbose_step(self._next_step) or state.global_step % 100 == 0:
             print("[akarui] optimizer step done", flush=True)
 
     def on_step_end(self, args, state, control, **kwargs):
-        if self._first_step(state) or state.global_step % 100 == 0:
+        # global_step is POST-increment here, so it IS the number of
+        # the step that just completed.
+        completed = state.global_step
+        if self._verbose_step(completed) or completed % 100 == 0:
             print(
-                f"[akarui] optimizer step {state.global_step} complete",
+                f"[akarui] optimizer step {completed} complete",
                 flush=True,
             )
+        self._next_step = completed + 1

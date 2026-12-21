@@ -28,7 +28,12 @@ training:
   bf16: true
   gradient_checkpointing: true
   optim: adamw_bnb_8bit
-  logging_steps: 10
+  # Diagnostic (Dec 16, 2026): log every step until the steps 3-10
+  # stall (V14/V15, no loss ever logged) is located. Per-step loss
+  # prints prove genuine training from step 1 and the .item() sync
+  # stops the CPU racing ahead of a hung GPU queue, so a stall is
+  # located to the exact step. Revert to 10 after a clean run.
+  logging_steps: 1
   save_steps: 100
   seed: 42
 
