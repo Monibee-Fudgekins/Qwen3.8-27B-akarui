@@ -438,10 +438,10 @@ def test_total_cap_stops_growth(repo):
 
 
 BAD_ROWS = {
-    "held-out competition id": {"competition_id": "titanic"},
-    "not a synthetic id": {"competition_id": "adult-census-income"},
+    "held-out benchmark id": {"competition_id": "heart-disease"},
+    "not a synthetic id": {"competition_id": "some-task"},
     "held-out id in the task text": {
-        "task_description": "You are solving the Kaggle competition 'spaceship-titanic'."
+        "task_description": "You are solving the held-out benchmark task 'mnist'."
     },
     "unknown field": {"messages": [{"role": "user", "content": "hi"}]},
     "forbidden pattern": {"reasoning_summary": "Uses the private leaderboard labels."},
@@ -549,7 +549,7 @@ def test_cli_merge_reports_and_fails_closed(repo, capsys, tmp_path):
     assert written["added"] == "1" and written["written"] == "true"
     assert written["dataset_version"].startswith("v")
 
-    new_path.write_text(json.dumps(_row(5, competition_id="titanic")) + "\n", encoding="utf-8")
+    new_path.write_text(json.dumps(_row(5, competition_id="heart-disease")) + "\n", encoding="utf-8")
     snapshot = _snapshot(repo)
     assert weekly_data.main(["merge", "--new", str(new_path), *common]) == 1
     assert "nothing written" in capsys.readouterr().err

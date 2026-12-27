@@ -1,31 +1,38 @@
-"""Competition solver for the akarui held-out benchmark.
+"""Solver for the akarui held-out benchmark (v2: public datasets).
 
 This module turns the benchmark from a ``not_run`` template into
 measured scores. It is eval-time only: it never trains on the
-held-out competitions and never writes to training data.
+held-out datasets and never writes to training data. Benchmark v2
+replaced the 12 Kaggle competitions with 12 public Kaggle Datasets
+matched by task type: competition data downloads are gated behind
+rules acceptance (only 3 of the 12 v1 competitions downloaded
+without entering), and Kaggle is used for training only, never for
+entering competitions. Public datasets download with the same
+token and no rules gate. Internal names (``competition_id`` etc.)
+are kept from v1 to limit churn; they now name benchmark tasks.
 
-Pipeline for one competition
-----------------------------
-1. **Data.** The competition's train file is downloaded with the
-   Kaggle CLI (auth via ``scripts/kaggle_auth.py``; ``KAGGLE_TOKEN``
-   lives in GitHub secrets only and is never printed). The download
-   runs in the parent process; generated code never sees it.
-2. **Local split.** Kaggle test labels are hidden, so a local score
-   cannot come from the leaderboard -- and the eval kernel must NOT
-   submit to the leaderboard (rate limits, account side effects).
-   Instead the competition's *train* file is split into a fixed
+Pipeline for one benchmark task
+-------------------------------
+1. **Data.** The task's public Kaggle Dataset is downloaded with
+   the Kaggle CLI (auth via ``scripts/kaggle_auth.py``;
+   ``KAGGLE_TOKEN`` lives in GitHub secrets only and is never
+   printed) and its CSV is normalized to ``train.csv``. The
+   download runs in the parent process; generated code never
+   sees it.
+2. **Local split.** There is no leaderboard and no hidden test
+   set. Instead the dataset CSV is split into a fixed
    local train/val split (80/20, seed 42): the model-generated
    solution trains/fits on the local train part and predicts the
    local val part. The val labels are known locally but are kept
    from the solution: ``val.csv`` in its working directory has no
    target column, and the true values sit in a labels file next to
    the working directory, read only by the scorer. Time-series
-   competitions use a chronological split (last 20% is val); the
+   tasks use a chronological split (last 20% is val); the
    rest use a deterministic hash-based split, stratified by target
    for classification. The split is a property of (seed, row) only,
    so it is reproducible without storing rows.
 3. **Generation.** The loaded model (pinned base, or base + LoRA
-   adapter) is prompted once per competition with a fixed prompt
+   adapter) is prompted once per task with a fixed prompt
    (task description, file listing, column schema, target/id
    columns, metric, expected output format) and generates one
    ``solution.py`` with greedy decoding (``do_sample=False``),
@@ -36,20 +43,20 @@ Pipeline for one competition
    :class:`src.agent.executor.Executor` (wall-clock timeout,
    address-space limit, restricted working directory, environment
    scrubbed of ``KAGGLE_*`` / ``HF_TOKEN`` / ``AWS_*``). A timeout
-   or crash records the competition as unmeasured (``status:
+   or crash records the task as unmeasured (``status:
    "error"``, null scores) -- never a fake score.
 5. **Scoring.** The solution writes ``predictions.csv`` with
    ``id,prediction`` for the val rows. Predictions are validated
    (row count and id set must match val exactly; all values finite)
-   and scored with the competition's metric, implemented here in
+   and scored with the task's metric, implemented here in
    pure stdlib (no sklearn dependency at import time, so the module
    is testable without the GPU stack).
 6. **Normalization / baselines.** The manifest carries no baseline
    scores and none are invented. Instead the solver computes, on
    the SAME local val split, a fixed deterministic reference
-   solution per competition (see :data:`COMPETITION_SPECS` --
-   majority/median predictors, a Sex rule, a CryoSleep rule, a
-   disaster-keyword rule, a constant 0.5 AUC score). The reference
+   solution per task (see :data:`COMPETITION_SPECS` --
+   majority/median predictors, a spam-keyword rule, a constant
+   0.5 AUC score). The reference
    never uses the model under test. ``normalized_score`` follows
    :func:`src.evaluation.competition_evaluator._normalized_score`
    semantics: higher-is-better ``score / baseline``,
@@ -75,37 +82,36 @@ generated code is never given the parent's environment -- but
 network isolation is a documented limitation, not a guarantee.
 Do not rely on the Executor alone for network containment.
 
-Per-competition scoring table
------------------------------
-See :data:`COMPETITION_SPECS`. For each competition: metric
-implementation, direction, target/id columns, split kind, and
-reference predictor. Two target columns are NOT known from the
-repo and are auto-detected at runtime as the last column of
-``train.csv`` (recorded in the result as
-``target_detected: True``): ``playground-series-s3e11`` and
-``playground-series-s4e1``. If the auto-detected
-column is wrong the first live run will show it (the reference
-and the generated solution both use the recorded column, so the
-run stays honest but the score is meaningless for that
-competition) -- verify the recorded ``target_column`` in the
-first live results before citing them.
+Per-task scoring table
+----------------------
+See :data:`COMPETITION_SPECS`. For each task: the public Kaggle
+Dataset (``dataset`` owner/slug) and CSV inside it (``file``),
+metric implementation, direction, target/id columns, split kind,
+and reference predictor. Every target column is known and
+verified against the downloaded CSV header (2026-12-27); there is
+no auto-detection in v2. Four targets are strings in the source
+CSV (``income``, ``Churn``, ``class``, ``v1``); their spec carries
+a ``target_map`` and the split rewrites them to 0/1 before
+anything is written, so scoring and references stay numeric and
+the generated solution sees the encoded target in
+``train_local.csv``.
 
-Competitions that cannot be scored as designed: none
-categorically. Three are at elevated risk on the first live run
-(see evaluation/evaluation_protocol.md): ``store-sales-...``
-(3M+ train rows; the generated solution may time out fitting on
-the full local train part), ``digit-recognizer`` (42k x 785
-pixels; a slow model fit may hit the execution timeout), and
-``petfinder-pawpularity-score`` (image files in the download;
-the reference and the prompt use the tabular metadata only, so
-image signal is unscored). A timeout or download failure is
-recorded unmeasured, never fabricated, and the gate fails closed.
+Tasks that cannot be scored as designed: none categorically.
+Elevated risk on the first live run (see
+evaluation/evaluation_protocol.md): ``mnist`` (60k x 785 pixels;
+a slow model fit may hit the execution timeout) and
+``bike-sharing`` (the source CSV carries ``casual`` and
+``registered`` columns that sum to the ``cnt`` target -- a
+solution that uses them leaks; the reference ignores them, and a
+suspiciously perfect score there should be read as leakage, not
+skill). A timeout or download failure is recorded unmeasured,
+never fabricated, and the gate fails closed.
 
 Leakage guard
 ------------
 :func:`build_solver` (and :func:`run_evaluation` in
 ``benchmark_runner``) refuse to run when any held-out
-competition id appears in the training inputs
+benchmark task id appears in the training inputs
 (``data/train.jsonl``), using
 :func:`src.evaluation.leakage_detection.detect_leakage`. The
 solver never writes to training data.
@@ -119,8 +125,8 @@ import json
 import math
 import re
 import statistics
+import shutil
 import subprocess
-import zipfile
 from pathlib import Path
 
 from src.agent.executor import Executor
@@ -133,11 +139,11 @@ from src.evaluation.leakage_detection import detect_leakage
 #: the solver itself runs. Generated solution code is instructed
 #: to use the same seed.
 SEED = 42
-#: Fraction of the competition train file held out as local val.
+#: Fraction of the dataset CSV held out as local val.
 VAL_FRACTION = 0.2
 #: Max new tokens for one solution generation (greedy decoding).
 MAX_NEW_TOKENS = 4096
-#: Sandboxed execution budget per competition (wall clock + memory).
+#: Sandboxed execution budget per task (wall clock + memory).
 EXECUTION_TIMEOUT_S = 600
 EXECUTION_MEMORY_MB = 4096
 #: Rows sampled to infer column types for the prompt schema.
@@ -166,117 +172,149 @@ METRIC_DIRECTIONS = {
     "rmse": "lower_is_better",
 }
 
-#: Words whose presence predicts the positive class for the
-#: nlp-getting-started keyword reference. Fixed, deterministic,
+#: Words whose presence predicts the positive (spam) class for
+#: the sms-spam keyword reference. Fixed, deterministic,
 #: deliberately small -- it is a floor, not a model.
-DISASTER_KEYWORDS = (
-    "fire", "flood", "earthquake", "explosion", "crash", "hurricane",
-    "tornado", "bomb", "killed", "dead", "disaster", "emergency",
-    "evacuat", "wildfire", "tsunami", "collapse",
+SPAM_KEYWORDS = (
+    "free", "win", "winner", "prize", "cash", "claim", "urgent",
+    "txt", "text", "call now", "offer", "guaranteed", "credit",
+    "loan", "congratulations", "selected", "reward",
 )
 
 
-# --- per-competition table -------------------------------------------------
+# --- per-task table ---------------------------------------------------------
 
-#: Per-competition spec. ``target`` / ``id_column`` are the Kaggle
-#: train-file columns; ``None`` means "auto-detect at runtime"
-#: (target = last column of train.csv; recorded in the result).
-#: ``reference`` names the deterministic reference predictor
-#: (see _reference_predict); ``time_column`` forces a
-#: chronological split for time series.
+#: Per-task spec. ``dataset`` is the public Kaggle Dataset
+#: (owner/slug) and ``file`` the CSV inside its zip; the
+#: downloader normalizes that CSV to ``train.csv``. ``target`` /
+#: ``id_column`` are columns of that CSV (``id_column: None``
+#: means val rows are identified by row position). ``target_map``
+#: encodes a string target to 0/1 at split time. ``reference``
+#: names the deterministic reference predictor (see
+#: _reference_predict); ``time_column`` forces a chronological
+#: split for time series. All 12 datasets were downloaded and
+#: header-checked 2026-12-27; none needs competition rules.
 COMPETITION_SPECS = {
-    "titanic": {
-        "metric": "accuracy", "target": "Survived",
-        "id_column": "PassengerId", "time_column": None,
-        "split": "stratified", "reference": "sex_rule",
-        "reference_note": "Female -> 1, male -> 0 (Sex column); "
-        "falls back to majority class when Sex is absent.",
+    "adult-census-income": {
+        "dataset": "uciml/adult-census-income", "file": "adult.csv",
+        "metric": "accuracy", "target": "income",
+        "target_map": {"<=50K": 0, ">50K": 1},
+        "id_column": None, "time_column": None,
+        "split": "stratified", "reference": "majority",
+        "reference_note": "Majority income class (<=50K encoded 0, "
+        ">50K encoded 1).",
     },
-    "house-prices-advanced-regression-techniques": {
-        "metric": "rmsle", "target": "SalePrice", "id_column": "Id",
-        "time_column": None, "split": "random",
-        "reference": "median",
-        "reference_note": "Median SalePrice of the local train part.",
+    "heart-disease": {
+        "dataset": "johnsmith88/heart-disease-dataset",
+        "file": "heart.csv",
+        "metric": "accuracy", "target": "target",
+        "id_column": None, "time_column": None,
+        "split": "stratified", "reference": "majority",
+        "reference_note": "Majority heart-disease class.",
     },
-    "digit-recognizer": {
+    "telco-churn": {
+        "dataset": "blastchar/telco-customer-churn",
+        "file": "WA_Fn-UseC_-Telco-Customer-Churn.csv",
+        "metric": "roc_auc", "target": "Churn",
+        "target_map": {"No": 0, "Yes": 1},
+        "id_column": "customerID", "time_column": None,
+        "split": "stratified", "reference": "constant_half",
+        "reference_note": "Constant predicted probability 0.5, i.e. "
+        "ROC AUC 0.5 by construction (Churn No encoded 0, Yes 1); "
+        "predictions must be probabilities.",
+    },
+    "mushroom-classification": {
+        "dataset": "uciml/mushroom-classification",
+        "file": "mushrooms.csv",
+        "metric": "accuracy", "target": "class",
+        "target_map": {"e": 0, "p": 1},
+        "id_column": None, "time_column": None,
+        "split": "stratified", "reference": "majority",
+        "reference_note": "Majority class (edible e encoded 0, "
+        "poisonous p encoded 1).",
+    },
+    "california-housing": {
+        "dataset": "camnugent/california-housing-prices",
+        "file": "housing.csv",
+        "metric": "rmsle", "target": "median_house_value",
+        "id_column": None, "time_column": None,
+        "split": "random", "reference": "median",
+        "reference_note": "Median median_house_value of the local "
+        "train part.",
+    },
+    "diamonds": {
+        "dataset": "shivam2503/diamonds", "file": "diamonds.csv",
+        "metric": "rmsle", "target": "price",
+        "id_column": None, "time_column": None,
+        "split": "random", "reference": "median",
+        "reference_note": "Median price of the local train part. "
+        "The first CSV column is an unnamed row index.",
+    },
+    "abalone": {
+        "dataset": "rodolfomendes/abalone-dataset",
+        "file": "abalone.csv",
+        "metric": "rmse", "target": "Rings",
+        "id_column": None, "time_column": None,
+        "split": "random", "reference": "median",
+        "reference_note": "Median Rings of the local train part.",
+    },
+    "wine-quality": {
+        "dataset": "uciml/red-wine-quality-cortez-et-al-2009",
+        "file": "winequality-red.csv",
+        "metric": "rmse", "target": "quality",
+        "id_column": None, "time_column": None,
+        "split": "random", "reference": "median",
+        "reference_note": "Median quality of the local train part.",
+    },
+    "sms-spam": {
+        "dataset": "uciml/sms-spam-collection-dataset",
+        "file": "spam.csv",
+        "metric": "f1", "target": "v1",
+        "target_map": {"ham": 0, "spam": 1},
+        "id_column": None, "time_column": None,
+        "split": "stratified", "reference": "keyword_rule",
+        "reference_note": "Predict 1 (spam) when the message text "
+        "(v2 column) contains any of a fixed spam-word list, "
+        "else 0 (ham).",
+    },
+    "bike-sharing": {
+        "dataset": "lakshmi25npathi/bike-sharing-dataset",
+        "file": "hour.csv",
+        "metric": "rmsle", "target": "cnt",
+        "id_column": "instant", "time_column": "dteday",
+        "split": "chronological", "reference": "median",
+        "reference_note": "Median cnt of the local train part. "
+        "Chronological split: last 20% of rows is val. The "
+        "casual/registered columns sum to cnt; the reference "
+        "ignores them.",
+    },
+    "mnist": {
+        "dataset": "oddrationale/mnist-in-csv",
+        "file": "mnist_train.csv",
         "metric": "accuracy", "target": "label",
         "id_column": None, "time_column": None,
         "split": "stratified", "reference": "majority",
-        "reference_note": "Majority digit class (train.csv has no id "
-        "column; val rows are identified by row position).",
+        "reference_note": "Majority digit class (mnist_train.csv "
+        "has no id column; val rows are identified by row "
+        "position).",
     },
-    "spaceship-titanic": {
-        "metric": "accuracy", "target": "Transported",
-        "id_column": "PassengerId", "time_column": None,
-        "split": "stratified", "reference": "cryosleep_rule",
-        "reference_note": "CryoSleep true -> 1, else 0; falls back to "
-        "majority class when CryoSleep is absent.",
-    },
-    "playground-series-s3e11": {
-        "metric": "rmsle", "target": None, "id_column": "id",
-        "time_column": None, "split": "random",
-        "reference": "median",
-        "reference_note": "Median target of the local train part; "
-        "target column auto-detected as the last column of train.csv.",
-    },
-    "store-sales-time-series-forecasting": {
-        "metric": "rmsle", "target": "sales", "id_column": "id",
-        "time_column": "date", "split": "chronological",
-        "reference": "median",
-        "reference_note": "Median sales of the local train part. "
-        "Chronological split: last 20% of dates is val.",
-    },
-    "nlp-getting-started": {
-        "metric": "f1", "target": "target", "id_column": "id",
-        "time_column": None, "split": "stratified",
-        "reference": "keyword_rule",
-        "reference_note": "Predict 1 when the tweet text contains any "
-        "of a fixed disaster-word list, else 0.",
-    },
-    "petfinder-pawpularity-score": {
-        "metric": "rmse", "target": "Pawpularity",
-        "id_column": "Id", "time_column": None, "split": "random",
-        "reference": "median",
-        "reference_note": "Median Pawpularity of the local train part. "
-        "Tabular metadata only; image files are present in the data "
-        "dir but the reference ignores them.",
-    },
-    "playground-series-s4e1": {
-        "metric": "roc_auc", "target": None, "id_column": "id",
-        "time_column": None, "split": "stratified",
-        "reference": "constant_half",
-        "reference_note": "Constant predicted probability 0.5, i.e. "
-        "ROC AUC 0.5 by construction. Target auto-detected as the "
-        "last column of train.csv; predictions must be probabilities.",
-    },
-    "forest-cover-type-prediction": {
-        "metric": "accuracy", "target": "Cover_Type",
-        "id_column": "Id", "time_column": None, "split": "stratified",
-        "reference": "majority",
-        "reference_note": "Majority cover-type class.",
-    },
-    "bike-sharing-demand": {
-        "metric": "rmsle", "target": "count",
-        "id_column": "datetime", "time_column": "datetime",
-        "split": "chronological", "reference": "median",
-        "reference_note": "Median count of the local train part. "
-        "Chronological split on datetime; the id is the datetime.",
-    },
-    "commonlitreadabilityprize": {
-        "metric": "rmse", "target": "target", "id_column": "id",
-        "time_column": None, "split": "random",
-        "reference": "median",
-        "reference_note": "Median target of the local train part.",
+    "heart-failure": {
+        "dataset": "fedesoriano/heart-failure-prediction",
+        "file": "heart.csv",
+        "metric": "accuracy", "target": "HeartDisease",
+        "id_column": None, "time_column": None,
+        "split": "stratified", "reference": "majority",
+        "reference_note": "Majority HeartDisease class.",
     },
 }
 
 
 class DataUnavailableError(RuntimeError):
-    """A competition's data could not be downloaded or found."""
+    """A benchmark task's data could not be downloaded or found."""
 
 
 class LeakageError(ValueError):
-    """A held-out competition id appears in the training inputs."""
+    """A held-out benchmark task id appears in the training inputs."""
 
 
 # --- metric implementations (pure stdlib) ---------------------------------
@@ -383,12 +421,13 @@ def extract_code(generated_text: str) -> str:
 
 #: Version of the on-disk split layout. Version 2 writes ``val.csv``
 #: without the target column and keeps the true values in
-#: :data:`VAL_LABELS_FILE`; a cached split of any other version is
-#: rebuilt, so an old ``val.csv`` that still holds the answers is
-#: never reused.
-SPLIT_FORMAT = 2
+#: :data:`VAL_LABELS_FILE`; version 3 (benchmark v2) additionally
+#: encodes string targets to 0/1 via the spec's ``target_map``. A
+#: cached split of any other version is rebuilt, so an old
+#: ``val.csv`` that still holds the answers is never reused.
+SPLIT_FORMAT = 3
 
-#: Where the val answers live, relative to the competition directory.
+#: Where the val answers live, relative to the task directory.
 #: Deliberately NOT inside ``work/``, the directory generated code
 #: runs in.
 VAL_LABELS_FILE = Path("answers") / "val_labels.csv"
@@ -410,7 +449,7 @@ def build_prompt(
     sample_rows: str,
     files: list[str],
 ) -> str:
-    """Build the fixed deterministic prompt for one competition.
+    """Build the fixed deterministic prompt for one benchmark task.
 
     The prompt states the task, the files in the working directory,
     the schema, the target/id columns, the metric, and the exact
@@ -422,7 +461,7 @@ def build_prompt(
     answers. It forbids network and Kaggle-API use and
     fixes seed 42. Nothing in the prompt depends on the model
     under test, so base and candidate runs get identical prompts
-    for the same competition.
+    for the same task.
     """
     prediction_kind = (
         "the predicted probability of class 1 (a number between 0 and 1)"
@@ -439,7 +478,8 @@ def build_prompt(
         f"- {name}: {column_types.get(name, 'string')}" for name in columns
     )
     return (
-        f"You are solving the Kaggle competition '{competition_id}' "
+        f"You are solving the held-out benchmark task "
+        f"'{competition_id}' "
         f"({spec.get('task_type', 'tabular')} task, metric: "
         f"{spec['metric']}).\n\n"
         f"Files in your working directory:\n"
@@ -482,14 +522,22 @@ def _without(values: list[str], index: int) -> list[str]:
 
 
 def default_downloader(competition_id: str, dest_dir: Path) -> Path:
-    """Download a competition with the Kaggle CLI into *dest_dir*.
+    """Download a benchmark task's public dataset into *dest_dir*.
 
-    Configures auth via ``scripts/kaggle_auth.py`` (KAGGLE_TOKEN
-    from the environment; never printed). Raises
-    :class:`DataUnavailableError` on any failure -- including a
-    rules-acceptance failure, which can only be fixed by accepting
-    the competition rules on kaggle.com, not from the kernel.
+    Benchmark v2 tasks are public Kaggle Datasets, not
+    competitions: no rules acceptance, no leaderboard. Runs
+    ``kaggle datasets download -d <owner/slug> -p dest --unzip``
+    (auth via ``scripts/kaggle_auth.py``; ``KAGGLE_TOKEN`` from
+    the environment, never printed), then copies the spec's CSV
+    to ``train.csv`` in *dest_dir*, the layout the rest of the
+    solver expects. Raises :class:`DataUnavailableError` on any
+    failure, including an unknown task id.
     """
+    spec = COMPETITION_SPECS.get(str(competition_id))
+    if spec is None:
+        raise DataUnavailableError(
+            f"no benchmark spec for task {competition_id!r}"
+        )
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -505,8 +553,8 @@ def default_downloader(competition_id: str, dest_dir: Path) -> Path:
         ) from exc
     try:
         completed = subprocess.run(
-            ["kaggle", "competitions", "download", "-c", competition_id,
-             "-p", str(dest_dir)],
+            ["kaggle", "datasets", "download", "-d", spec["dataset"],
+             "-p", str(dest_dir), "--unzip", "--force"],
             capture_output=True, text=True, timeout=1800, check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -519,25 +567,30 @@ def default_downloader(competition_id: str, dest_dir: Path) -> Path:
             f"kaggle download failed for {competition_id} "
             f"(exit {completed.returncode}): {detail[:500]}"
         )
-    for archive in dest_dir.glob("*.zip"):
-        try:
-            with zipfile.ZipFile(archive) as zf:
-                zf.extractall(dest_dir)
-        except zipfile.BadZipFile as exc:
+    source = dest_dir / spec["file"]
+    if not source.is_file():
+        # Some datasets nest files in a subdirectory of the zip.
+        matches = sorted(dest_dir.rglob(spec["file"]))
+        if not matches:
             raise DataUnavailableError(
-                f"downloaded archive for {competition_id} is not a zip: {exc}"
-            ) from exc
+                f"dataset {spec['dataset']} for {competition_id} "
+                f"contains no {spec['file']}"
+            )
+        source = matches[0]
+    train_csv = dest_dir / "train.csv"
+    if source.resolve() != train_csv.resolve():
+        shutil.copyfile(source, train_csv)
     return dest_dir
 
 
 def find_train_file(data_dir: Path) -> Path:
-    """Locate the competition train file inside a downloaded data dir."""
+    """Locate the task train file inside a downloaded data dir."""
     data_dir = Path(data_dir)
     direct = data_dir / "train.csv"
     if direct.is_file():
         return direct
     # Files the solver wrote itself (the split in work/, the val
-    # labels in answers/) are never the competition's train file.
+    # labels in answers/) are never the task's train file.
     own = (data_dir / "work", data_dir / VAL_LABELS_FILE.parent)
 
     def _downloaded(pattern: str) -> list[Path]:
@@ -615,31 +668,9 @@ def _reference_predict(
         return [value] * len(val_rows)
     if reference == "constant_half":
         return [0.5] * len(val_rows)
-    if reference == "sex_rule":
-        idx = header.index("Sex") if "Sex" in header else None
-        if idx is None:
-            return _reference_predict(
-                "majority", train_targets=train_targets,
-                val_rows=val_rows, header=header, target_idx=target_idx,
-            )
-        return [
-            1.0 if str(row[idx]).strip().lower().startswith("f") else 0.0
-            for row in val_rows
-        ]
-    if reference == "cryosleep_rule":
-        idx = header.index("CryoSleep") if "CryoSleep" in header else None
-        if idx is None:
-            return _reference_predict(
-                "majority", train_targets=train_targets,
-                val_rows=val_rows, header=header, target_idx=target_idx,
-            )
-        return [
-            1.0 if str(row[idx]).strip().lower() in ("true", "1", "t") else 0.0
-            for row in val_rows
-        ]
     if reference == "keyword_rule":
         text_idx = None
-        for name in ("text", "tweet", "excerpt"):
+        for name in ("v2", "text", "tweet", "excerpt"):
             if name in header:
                 text_idx = header.index(name)
                 break
@@ -650,7 +681,7 @@ def _reference_predict(
         for row in val_rows:
             text = str(row[text_idx]).lower() if text_idx < len(row) else ""
             predictions.append(
-                1.0 if any(word in text for word in DISASTER_KEYWORDS) else 0.0
+                1.0 if any(word in text for word in SPAM_KEYWORDS) else 0.0
             )
         return predictions
     raise ValueError(f"unknown reference: {reference!r}")
@@ -918,10 +949,19 @@ class CompetitionSolver:
                 val_writer.writerow(_without(header, target_idx))
                 labels_writer.writerow(["row", target_column])
                 n_train = 0
+                target_map = spec.get("target_map") or {}
                 for row_index, row in enumerate(reader):
                     if len(row) < len(header):
                         row = row + [""] * (len(header) - len(row))
                     row = row[: len(header)]
+                    if target_map:
+                        # String target (income, Churn, class, v1):
+                        # encode to 0/1 everywhere the row is
+                        # written or scored. An unmapped value is
+                        # left as-is and fails scoring honestly.
+                        mapped = target_map.get(row[target_idx].strip())
+                        if mapped is not None:
+                            row[target_idx] = str(mapped)
                     if spec["split"] == "chronological":
                         is_val = row_index >= train_cutoff
                     elif spec["split"] == "stratified":
@@ -972,7 +1012,7 @@ class CompetitionSolver:
             "sample_rows": sample_text,
             "train_targets": train_targets,
         }
-        # train_targets can be large (store-sales); keep them out of
+        # train_targets can be large (mnist); keep them out of
         # the cached meta file and recompute from train_local when
         # reusing a cached split.
         meta_to_store = {k: v for k, v in meta.items() if k != "train_targets"}
@@ -1114,7 +1154,7 @@ class CompetitionSolver:
                 "score": None,
                 "normalized_score": None,
                 "submission_valid": None,
-                "error": f"no solver spec for competition {competition_id!r}",
+                "error": f"no solver spec for benchmark task {competition_id!r}",
             }
         try:
             metric = canonical_metric(
@@ -1179,8 +1219,8 @@ class CompetitionSolver:
         # Generated code runs with cwd=work_dir and is told to read
         # nothing outside it, so the listing names only the two split
         # files that are really there. The raw download one level up
-        # (the archive, test.csv, ...) is not in the working directory
-        # and the archive holds the val answers, so it is not listed.
+        # (the dataset CSVs, ...) is not in the working directory
+        # and it holds the val answers, so it is not listed.
         files = ["train_local.csv", "val.csv"]
         prompt = build_prompt(
             str(competition_id),
@@ -1299,7 +1339,7 @@ def build_solver(
     ``model_ref`` names one), wraps it in a :class:`ModelGenerator`,
     and runs the leakage guard against ``train_file`` first --
     a contaminated training file refuses before any model is
-    loaded or any competition is attempted.
+    loaded or any benchmark task is attempted.
     """
     held_out = list(held_out_ids or [])
     if train_file is not None:

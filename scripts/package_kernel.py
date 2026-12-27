@@ -89,18 +89,18 @@ NOTEBOOK_SRC = Path("notebooks") / NOTEBOOK_FILE
 #: ``evaluation/benchmark_manifest.json`` cannot be read. It must match
 #: that manifest; the manifest is the source of truth.
 HELD_OUT_FALLBACK = [
-    "titanic",
-    "house-prices-advanced-regression-techniques",
-    "digit-recognizer",
-    "spaceship-titanic",
-    "playground-series-s3e11",
-    "store-sales-time-series-forecasting",
-    "nlp-getting-started",
-    "petfinder-pawpularity-score",
-    "playground-series-s4e1",
-    "forest-cover-type-prediction",
-    "bike-sharing-demand",
-    "commonlitreadabilityprize",
+    "adult-census-income",
+    "heart-disease",
+    "telco-churn",
+    "mushroom-classification",
+    "california-housing",
+    "diamonds",
+    "abalone",
+    "wine-quality",
+    "sms-spam",
+    "bike-sharing",
+    "mnist",
+    "heart-failure",
 ]
 
 #: Files that must exist in the repo for the kernel to run.

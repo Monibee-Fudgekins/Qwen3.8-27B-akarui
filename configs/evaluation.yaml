@@ -1,29 +1,30 @@
 # Qwen3.8-27B-akarui — evaluation configuration.
 #
 # The benchmark is defined in evaluation/benchmark_manifest.json. The model
-# must never train on the held-out evaluation competitions listed there.
+# must never train on the held-out evaluation datasets listed there.
 # Promotion gates are evaluated by scripts/verify_release.py against the
 # current champion's results. A candidate that does not pass the gates is
 # never promoted to the public stable release.
 
 benchmark_manifest: evaluation/benchmark_manifest.json
 
-# Competition IDs held out for evaluation, taken from
-# evaluation/benchmark_manifest.json. Training MUST exclude every ID here.
+# Benchmark task IDs held out for evaluation, taken from
+# evaluation/benchmark_manifest.json (v2: public Kaggle Datasets).
+# Training MUST exclude every ID here.
 # verify_release.py refuses promotion while this list is empty.
 held_out_competition_ids:
-  - titanic
-  - house-prices-advanced-regression-techniques
-  - digit-recognizer
-  - spaceship-titanic
-  - playground-series-s3e11
-  - store-sales-time-series-forecasting
-  - nlp-getting-started
-  - petfinder-pawpularity-score
-  - playground-series-s4e1
-  - forest-cover-type-prediction
-  - bike-sharing-demand
-  - commonlitreadabilityprize
+  - adult-census-income
+  - heart-disease
+  - telco-churn
+  - mushroom-classification
+  - california-housing
+  - diamonds
+  - abalone
+  - wine-quality
+  - sms-spam
+  - bike-sharing
+  - mnist
+  - heart-failure
 
 # Solver settings (src/evaluation/solver.py). Fixed so base and
 # candidate runs are comparable; change them only with a reason
@@ -31,16 +32,16 @@ held_out_competition_ids:
 solver:
   # Fixed seed for the local train/val split and for generation.
   seed: 42
-  # Fraction of each competition's train file held out as local val
-  # (Kaggle test labels are hidden; the leaderboard is never used).
+  # Fraction of each dataset CSV held out as local val
+  # (no leaderboard; scoring is local against held-back labels).
   val_fraction: 0.2
   # Greedy decoding, max new tokens per solution generation.
   max_new_tokens: 4096
-  # Sandboxed execution budget per competition (Executor timeout
+  # Sandboxed execution budget per task (Executor timeout
   # in seconds, address-space limit in MB).
   execution_timeout_s: 600
   execution_memory_mb: 4096
-  # Where competition data is downloaded (Kaggle CLI) in-kernel.
+  # Where dataset CSVs are downloaded (Kaggle CLI) in-kernel.
   data_root: evaluation-data
   # Training file the leakage guard checks before any run.
   train_file: data/train.jsonl
@@ -63,7 +64,7 @@ regression_probes:
     min_score: 0.0
 
 # Promotion gates. A candidate is promoted only when BOTH hold:
-#   1. normalized competition score improves over the champion by at
+#   1. normalized benchmark score improves over the champion by at
 #      least min_normalized_score_improvement, and
 #   2. no regression probe drops by more than max_allowed_regression
 #      relative to the base model.

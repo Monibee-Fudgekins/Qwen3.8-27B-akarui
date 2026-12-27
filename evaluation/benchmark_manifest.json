@@ -1,103 +1,103 @@
 {
-  "description": "Held-out benchmark competitions for Qwen3.8-27B-akarui. Training MUST exclude every competition listed here.",
-  "held_out_competitions": [
-    {
-      "id": "titanic",
-      "metric": "Accuracy",
-      "source_url": "https://www.kaggle.com/competitions/titanic",
-      "status": "verified slug (accept competition rules on kaggle.com before first run)",
-      "task_type": "tabular_classification",
-      "metric_direction": "higher_is_better"
-    },
-    {
-      "id": "house-prices-advanced-regression-techniques",
-      "metric": "RMSLE (log RMSE)",
-      "source_url": "https://www.kaggle.com/competitions/house-prices-advanced-regression-techniques",
-      "status": "verified slug (accept competition rules on kaggle.com before first run)",
-      "task_type": "tabular_regression",
-      "metric_direction": "lower_is_better"
-    },
-    {
-      "id": "digit-recognizer",
-      "metric": "Accuracy",
-      "source_url": "https://www.kaggle.com/competitions/digit-recognizer",
-      "status": "verified slug (accept competition rules on kaggle.com before first run)",
-      "task_type": "computer_vision",
-      "metric_direction": "higher_is_better"
-    },
-    {
-      "id": "spaceship-titanic",
-      "metric": "Accuracy",
-      "source_url": "https://www.kaggle.com/competitions/spaceship-titanic",
-      "status": "verified slug (accept competition rules on kaggle.com before first run)",
-      "task_type": "tabular_classification",
-      "metric_direction": "higher_is_better"
-    },
-    {
-      "id": "playground-series-s3e11",
-      "metric": "RMSLE",
-      "source_url": "https://www.kaggle.com/competitions/playground-series-s3e11",
-      "status": "verified slug (accept competition rules on kaggle.com before first run)",
-      "task_type": "tabular_regression",
-      "metric_direction": "lower_is_better"
-    },
-    {
-      "id": "store-sales-time-series-forecasting",
-      "metric": "RMSLE",
-      "source_url": "https://www.kaggle.com/competitions/store-sales-time-series-forecasting",
-      "status": "verified slug (accept competition rules on kaggle.com before first run)",
-      "task_type": "time_series",
-      "metric_direction": "lower_is_better"
-    },
-    {
-      "id": "nlp-getting-started",
-      "metric": "F1",
-      "source_url": "https://www.kaggle.com/competitions/nlp-getting-started",
-      "status": "verified slug (accept competition rules on kaggle.com before first run)",
-      "task_type": "nlp",
-      "metric_direction": "higher_is_better"
-    },
-    {
-      "id": "petfinder-pawpularity-score",
-      "metric": "RMSE",
-      "source_url": "https://www.kaggle.com/competitions/petfinder-pawpularity-score",
-      "status": "verified slug (accept competition rules on kaggle.com before first run)",
-      "task_type": "tabular_regression",
-      "metric_direction": "lower_is_better"
-    },
-    {
-      "id": "playground-series-s4e1",
-      "metric": "ROC AUC",
-      "source_url": "https://www.kaggle.com/competitions/playground-series-s4e1",
-      "status": "verified slug (accept competition rules on kaggle.com before first run)",
-      "task_type": "tabular_classification",
-      "metric_direction": "higher_is_better"
-    },
-    {
-      "id": "forest-cover-type-prediction",
-      "metric": "Accuracy",
-      "source_url": "https://www.kaggle.com/competitions/forest-cover-type-prediction",
-      "status": "verified slug (accept competition rules on kaggle.com before first run)",
-      "task_type": "tabular_classification",
-      "metric_direction": "higher_is_better"
-    },
-    {
-      "id": "bike-sharing-demand",
-      "metric": "RMSLE",
-      "source_url": "https://www.kaggle.com/competitions/bike-sharing-demand",
-      "status": "verified slug (accept competition rules on kaggle.com before first run)",
-      "task_type": "time_series",
-      "metric_direction": "lower_is_better"
-    },
-    {
-      "id": "commonlitreadabilityprize",
-      "metric": "RMSE",
-      "source_url": "https://www.kaggle.com/competitions/commonlitreadabilityprize",
-      "status": "verified slug (accept competition rules on kaggle.com before first run)",
-      "task_type": "nlp",
-      "metric_direction": "lower_is_better"
-    }
-  ],
-  "name": "akarui-held-out-benchmark-v1",
-  "version": "1"
+ "description": "Held-out benchmark tasks for Qwen3.8-27B-akarui (v2: public Kaggle Datasets, no competition entry). Training MUST exclude every dataset listed here.",
+ "held_out_competitions": [
+  {
+   "id": "adult-census-income",
+   "metric": "Accuracy",
+   "source_url": "https://www.kaggle.com/datasets/uciml/adult-census-income",
+   "status": "verified downloadable 2026-12-27 (public dataset, no rules gate)",
+   "task_type": "tabular_classification",
+   "metric_direction": "higher_is_better"
+  },
+  {
+   "id": "heart-disease",
+   "metric": "Accuracy",
+   "source_url": "https://www.kaggle.com/datasets/johnsmith88/heart-disease-dataset",
+   "status": "verified downloadable 2026-12-27 (public dataset, no rules gate)",
+   "task_type": "tabular_classification",
+   "metric_direction": "higher_is_better"
+  },
+  {
+   "id": "telco-churn",
+   "metric": "ROC AUC",
+   "source_url": "https://www.kaggle.com/datasets/blastchar/telco-customer-churn",
+   "status": "verified downloadable 2026-12-27 (public dataset, no rules gate)",
+   "task_type": "tabular_classification",
+   "metric_direction": "higher_is_better"
+  },
+  {
+   "id": "mushroom-classification",
+   "metric": "Accuracy",
+   "source_url": "https://www.kaggle.com/datasets/uciml/mushroom-classification",
+   "status": "verified downloadable 2026-12-27 (public dataset, no rules gate)",
+   "task_type": "tabular_classification",
+   "metric_direction": "higher_is_better"
+  },
+  {
+   "id": "california-housing",
+   "metric": "RMSLE",
+   "source_url": "https://www.kaggle.com/datasets/camnugent/california-housing-prices",
+   "status": "verified downloadable 2026-12-27 (public dataset, no rules gate)",
+   "task_type": "tabular_regression",
+   "metric_direction": "lower_is_better"
+  },
+  {
+   "id": "diamonds",
+   "metric": "RMSLE",
+   "source_url": "https://www.kaggle.com/datasets/shivam2503/diamonds",
+   "status": "verified downloadable 2026-12-27 (public dataset, no rules gate)",
+   "task_type": "tabular_regression",
+   "metric_direction": "lower_is_better"
+  },
+  {
+   "id": "abalone",
+   "metric": "RMSE",
+   "source_url": "https://www.kaggle.com/datasets/rodolfomendes/abalone-dataset",
+   "status": "verified downloadable 2026-12-27 (public dataset, no rules gate)",
+   "task_type": "tabular_regression",
+   "metric_direction": "lower_is_better"
+  },
+  {
+   "id": "wine-quality",
+   "metric": "RMSE",
+   "source_url": "https://www.kaggle.com/datasets/uciml/red-wine-quality-cortez-et-al-2009",
+   "status": "verified downloadable 2026-12-27 (public dataset, no rules gate)",
+   "task_type": "tabular_regression",
+   "metric_direction": "lower_is_better"
+  },
+  {
+   "id": "sms-spam",
+   "metric": "F1",
+   "source_url": "https://www.kaggle.com/datasets/uciml/sms-spam-collection-dataset",
+   "status": "verified downloadable 2026-12-27 (public dataset, no rules gate)",
+   "task_type": "nlp",
+   "metric_direction": "higher_is_better"
+  },
+  {
+   "id": "bike-sharing",
+   "metric": "RMSLE",
+   "source_url": "https://www.kaggle.com/datasets/lakshmi25npathi/bike-sharing-dataset",
+   "status": "verified downloadable 2026-12-27 (public dataset, no rules gate)",
+   "task_type": "time_series",
+   "metric_direction": "lower_is_better"
+  },
+  {
+   "id": "mnist",
+   "metric": "Accuracy",
+   "source_url": "https://www.kaggle.com/datasets/oddrationale/mnist-in-csv",
+   "status": "verified downloadable 2026-12-27 (public dataset, no rules gate)",
+   "task_type": "computer_vision",
+   "metric_direction": "higher_is_better"
+  },
+  {
+   "id": "heart-failure",
+   "metric": "Accuracy",
+   "source_url": "https://www.kaggle.com/datasets/fedesoriano/heart-failure-prediction",
+   "status": "verified downloadable 2026-12-27 (public dataset, no rules gate)",
+   "task_type": "tabular_classification",
+   "metric_direction": "higher_is_better"
+  }
+ ],
+ "name": "akarui-held-out-benchmark-v2",
+ "version": "2"
 }

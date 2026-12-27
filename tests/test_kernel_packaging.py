@@ -90,7 +90,7 @@ def test_package_refuses_invalid_jsonl(tmp_path: Path):
 
 
 def test_package_refuses_held_out_competition(tmp_path: Path):
-    bad = dict(VALID_RECORDS[0], competition_id="titanic")
+    bad = dict(VALID_RECORDS[0], competition_id="heart-disease")
     repo = _minimal_repo(tmp_path, train_lines=_jsonl([bad]))
     with pytest.raises(ValueError, match="held-out"):
         package_kernel.build_kernel(repo, tmp_path / "out")
@@ -139,7 +139,7 @@ def test_package_success_builds_tree(tmp_path: Path):
     assert manifest["base_revision"] == (
         "37561816e66b5b9153b1b64c10968c18c1e6f4a0"
     )
-    assert "titanic" in manifest["held_out_competitions_excluded"]
+    assert "heart-disease" in manifest["held_out_competitions_excluded"]
 
     # The packaged train copy is byte-identical to the source file.
     assert (out / "data" / "train.jsonl").read_bytes() == (

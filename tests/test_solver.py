@@ -1,4 +1,4 @@
-"""Tests for the competition solver (src/evaluation/solver.py).
+"""Tests for the benchmark solver (src/evaluation/solver.py).
 
 Covers the metric implementations, reference baselines and
 normalization, the mocked-model end-to-end solve, timeout/crash
@@ -38,32 +38,36 @@ PROBE_GENERATE_TEXT = (
     "yes 60 Mixed 42 36 def read_csv for i in range(5): BLUE Red"
 )
 
-TITANIC_ROWS = [
-    ["PassengerId", "Survived", "Pclass", "Sex", "Age"],
-    ["1", "0", "3", "male", "22"],
-    ["2", "1", "1", "female", "38"],
-    ["3", "1", "3", "female", "26"],
-    ["4", "1", "1", "female", "35"],
-    ["5", "0", "3", "male", "35"],
-    ["6", "0", "3", "male", "28"],
-    ["7", "0", "1", "male", "54"],
-    ["8", "0", "3", "male", "2"],
-    ["9", "1", "3", "female", "27"],
-    ["10", "1", "2", "female", "14"],
+# heart-disease-shaped rows (target in the middle, an id column the
+# solver's fallback detection picks up). target == sex on every row,
+# so the sex-rule solution scores 1.0 against the majority reference.
+HEART_ROWS = [
+    ["id", "target", "sex", "age", "chol"],
+    ["1", "0", "0", "63", "233"],
+    ["2", "1", "1", "37", "250"],
+    ["3", "1", "1", "41", "204"],
+    ["4", "1", "1", "56", "236"],
+    ["5", "1", "1", "57", "354"],
+    ["6", "1", "1", "57", "192"],
+    ["7", "0", "0", "56", "294"],
+    ["8", "0", "0", "44", "263"],
+    ["9", "0", "0", "52", "199"],
+    ["10", "0", "0", "57", "131"],
 ]
 
-HOUSE_ROWS = [
-    ["Id", "GrLivArea", "SalePrice"],
-    ["1", "1000", "100000"],
-    ["2", "1500", "150000"],
-    ["3", "800", "80000"],
-    ["4", "2000", "200000"],
-    ["5", "1200", "120000"],
-    ["6", "900", "90000"],
-    ["7", "1800", "180000"],
-    ["8", "1100", "110000"],
-    ["9", "1300", "130000"],
-    ["10", "1600", "160000"],
+# california-housing-shaped rows (target last).
+CALIFORNIA_ROWS = [
+    ["id", "median_income", "median_house_value"],
+    ["1", "8.3", "452600"],
+    ["2", "8.3", "358500"],
+    ["3", "7.2", "352100"],
+    ["4", "5.6", "341300"],
+    ["5", "3.8", "342200"],
+    ["6", "4.0", "269700"],
+    ["7", "3.5", "299200"],
+    ["8", "3.2", "241400"],
+    ["9", "2.1", "226700"],
+    ["10", "3.6", "261100"],
 ]
 
 
@@ -84,11 +88,11 @@ def _downloader_for(rows: list[list[str]]):
 
 
 def _failing_downloader(competition_id: str, dest_dir: Path) -> Path:
-    raise DataUnavailableError(f"no such competition: {competition_id}")
+    raise DataUnavailableError(f"no such task: {competition_id}")
 
 
-def _titanic_solution() -> str:
-    """Generated code: the Sex rule, written as a solution would be."""
+def _heart_solution() -> str:
+    """Generated code: predict target from the sex column."""
     return (
         "import csv\n"
         "with open('val.csv', newline='') as f:\n"
@@ -97,7 +101,7 @@ def _titanic_solution() -> str:
         "    w = csv.writer(f)\n"
         "    w.writerow(['id', 'prediction'])\n"
         "    for r in rows:\n"
-        "        w.writerow([r['PassengerId'], 1 if r['Sex'] == 'female' else 0])\n"
+        "        w.writerow([r['id'], int(r['sex'])])\n"
     )
 
 
@@ -177,29 +181,31 @@ def test_extract_code_prefers_fenced_block():
 # --- end-to-end solve with mocked generation ---------------------------------
 
 
-def test_solver_titanic_measured_against_sex_rule_reference(tmp_path: Path):
-    solver = _solver(tmp_path, lambda prompt: _titanic_solution(), rows=TITANIC_ROWS)
-    result = solver({"competition_id": "titanic", "task_type": "tabular_classification", "metric": "Accuracy"})
+def test_solver_heart_disease_measured_against_majority_reference(tmp_path: Path):
+    solver = _solver(tmp_path, lambda prompt: _heart_solution(), rows=HEART_ROWS)
+    result = solver({"competition_id": "heart-disease", "task_type": "tabular_classification", "metric": "Accuracy"})
     assert result["status"] == "run"
     assert result["submission_valid"] is True
-    # The Sex-rule solution matches the Sex-rule reference exactly.
-    assert result["score"] == pytest.approx(result["baseline_score"])
-    assert result["normalized_score"] == pytest.approx(1.0)
-    assert result["reference_method"] == "sex_rule"
+    # The sex-rule solution is perfect on this fixture; the majority
+    # reference is not, so the normalized score beats 1.0.
+    assert result["score"] == pytest.approx(1.0)
+    assert result["baseline_score"] < 1.0
+    assert result["normalized_score"] > 1.0
+    assert result["reference_method"] == "majority"
     assert result["metric_direction"] == "higher_is_better"
-    assert result["target_column"] == "Survived"
+    assert result["target_column"] == "target"
     assert result["fold_scores"] == [result["score"]]
 
 
-def test_solver_house_prices_lower_is_better(tmp_path: Path):
+def test_solver_california_housing_lower_is_better(tmp_path: Path):
     solver = _solver(
         tmp_path,
-        lambda prompt: _median_solution("SalePrice", "Id"),
-        rows=HOUSE_ROWS,
+        lambda prompt: _median_solution("median_house_value", "id"),
+        rows=CALIFORNIA_ROWS,
     )
     result = solver({
-        "competition_id": "house-prices-advanced-regression-techniques",
-        "task_type": "tabular_regression", "metric": "RMSLE (log RMSE)",
+        "competition_id": "california-housing",
+        "task_type": "tabular_regression", "metric": "RMSLE",
     })
     assert result["status"] == "run"
     assert result["metric_direction"] == "lower_is_better"
@@ -213,20 +219,20 @@ def test_solver_prompt_contains_schema_and_contract(tmp_path: Path):
 
     def _capture(prompt: str) -> str:
         seen["prompt"] = prompt
-        return _titanic_solution()
+        return _heart_solution()
 
-    solver = _solver(tmp_path, _capture, rows=TITANIC_ROWS)
-    solver({"competition_id": "titanic", "metric": "Accuracy"})
+    solver = _solver(tmp_path, _capture, rows=HEART_ROWS)
+    solver({"competition_id": "heart-disease", "metric": "Accuracy"})
     prompt = seen["prompt"]
-    assert "titanic" in prompt
-    assert "Survived" in prompt and "PassengerId" in prompt
+    assert "heart-disease" in prompt
+    assert "target" in prompt and "id" in prompt
     assert "train_local.csv" in prompt and "val.csv" in prompt
     assert "predictions.csv" in prompt and "id,prediction" in prompt
     assert "Kaggle API" in prompt
 
 
 def test_solver_unknown_competition_is_error_not_fake_score(tmp_path: Path):
-    solver = _solver(tmp_path, lambda prompt: "print(1)", rows=TITANIC_ROWS)
+    solver = _solver(tmp_path, lambda prompt: "print(1)", rows=HEART_ROWS)
     result = solver({"competition_id": "no-such-competition", "metric": "Accuracy"})
     assert result["status"] == "error"
     assert result["score"] is None and result["normalized_score"] is None
@@ -234,11 +240,11 @@ def test_solver_unknown_competition_is_error_not_fake_score(tmp_path: Path):
 
 def test_solver_download_failure_is_not_run_with_null_scores(tmp_path: Path):
     solver = CompetitionSolver(
-        lambda prompt: _titanic_solution(),
+        lambda prompt: _heart_solution(),
         data_root=tmp_path / "data",
         downloader=_failing_downloader,
     )
-    result = solver({"competition_id": "titanic", "metric": "Accuracy"})
+    result = solver({"competition_id": "heart-disease", "metric": "Accuracy"})
     assert result["status"] == "not_run"
     assert result["score"] is None
     assert result["normalized_score"] is None
@@ -249,10 +255,10 @@ def test_solver_timeout_records_error_never_fake_score(tmp_path: Path):
     solver = _solver(
         tmp_path,
         lambda prompt: "import time\ntime.sleep(30)\n",
-        rows=TITANIC_ROWS,
+        rows=HEART_ROWS,
         timeout_s=2,
     )
-    result = solver({"competition_id": "titanic", "metric": "Accuracy"})
+    result = solver({"competition_id": "heart-disease", "metric": "Accuracy"})
     assert result["status"] == "error"
     assert result["score"] is None and result["normalized_score"] is None
     assert "timed out" in result["error"]
@@ -260,9 +266,9 @@ def test_solver_timeout_records_error_never_fake_score(tmp_path: Path):
 
 def test_solver_crashing_solution_records_error(tmp_path: Path):
     solver = _solver(
-        tmp_path, lambda prompt: "raise RuntimeError('boom')\n", rows=TITANIC_ROWS
+        tmp_path, lambda prompt: "raise RuntimeError('boom')\n", rows=HEART_ROWS
     )
-    result = solver({"competition_id": "titanic", "metric": "Accuracy"})
+    result = solver({"competition_id": "heart-disease", "metric": "Accuracy"})
     assert result["status"] == "error"
     assert result["score"] is None
     assert "boom" in result["error"]
@@ -270,9 +276,9 @@ def test_solver_crashing_solution_records_error(tmp_path: Path):
 
 def test_solver_missing_predictions_is_error(tmp_path: Path):
     solver = _solver(
-        tmp_path, lambda prompt: "print('no output file')\n", rows=TITANIC_ROWS
+        tmp_path, lambda prompt: "print('no output file')\n", rows=HEART_ROWS
     )
-    result = solver({"competition_id": "titanic", "metric": "Accuracy"})
+    result = solver({"competition_id": "heart-disease", "metric": "Accuracy"})
     assert result["status"] == "error"
     assert result["submission_valid"] is False
     assert result["score"] is None
@@ -284,16 +290,16 @@ def test_solver_wrong_row_count_is_invalid_submission(tmp_path: Path):
         "with open('predictions.csv', 'w', newline='') as f:\n"
         "    w = csv.writer(f); w.writerow(['id', 'prediction']); w.writerow(['1', 1])\n"
     )
-    solver = _solver(tmp_path, lambda prompt: bad, rows=TITANIC_ROWS)
-    result = solver({"competition_id": "titanic", "metric": "Accuracy"})
+    solver = _solver(tmp_path, lambda prompt: bad, rows=HEART_ROWS)
+    result = solver({"competition_id": "heart-disease", "metric": "Accuracy"})
     assert result["status"] == "error"
     assert result["submission_valid"] is False
     assert result["score"] is None
 
 
 def test_solver_empty_generation_is_error(tmp_path: Path):
-    solver = _solver(tmp_path, lambda prompt: "   ", rows=TITANIC_ROWS)
-    result = solver({"competition_id": "titanic", "metric": "Accuracy"})
+    solver = _solver(tmp_path, lambda prompt: "   ", rows=HEART_ROWS)
+    result = solver({"competition_id": "heart-disease", "metric": "Accuracy"})
     assert result["status"] == "error"
     assert result["score"] is None
 
@@ -301,28 +307,29 @@ def test_solver_empty_generation_is_error(tmp_path: Path):
 def test_solver_reference_keyword_rule_nonzero_f1(tmp_path: Path):
     # 50 rows so the hash-based val split holds both classes (a
     # 10-row fixture can leave val with no positives at all).
-    keywords = ["fire", "flood", "earthquake", "explosion", "hurricane"]
-    rows = [["id", "text", "target"]]
+    # sms-spam shape: v1 is the string target (ham/spam, encoded
+    # 0/1 at split time), v2 the message text, no id column.
+    keywords = ["free", "prize", "cash", "winner", "urgent"]
+    rows = [["v1", "v2"]]
     for i in range(1, 51):
         if i % 2 == 1:
-            rows.append([str(i), f"there was a {keywords[i % 5]} downtown", "1"])
+            rows.append(["spam", f"you won a {keywords[i % 5]} reward today"])
         else:
-            rows.append([str(i), "just had coffee and watched a movie", "0"])
+            rows.append(["ham", "just had coffee and watched a movie"])
     solver = _solver(tmp_path, lambda prompt: "", rows=rows)
     # Drive only the reference path via a keyword-rule solution.
     code = (
         "import csv\n"
-        "words = ['fire','flood','earthquake','explosion','crash','hurricane',"
-        "'tornado','bomb','killed','dead','disaster','emergency']\n"
+        "words = ['free','prize','cash','winner','urgent','claim','offer']\n"
         "with open('val.csv', newline='') as f:\n"
         "    rows = list(csv.DictReader(f))\n"
         "with open('predictions.csv', 'w', newline='') as f:\n"
         "    w = csv.writer(f); w.writerow(['id', 'prediction'])\n"
-        "    for r in rows:\n"
-        "        w.writerow([r['id'], 1 if any(x in r['text'].lower() for x in words) else 0])\n"
+        "    for i, r in enumerate(rows):\n"
+        "        w.writerow([i, 1 if any(x in r['v2'].lower() for x in words) else 0])\n"
     )
     solver.generate = lambda prompt: code
-    result = solver({"competition_id": "nlp-getting-started", "metric": "F1"})
+    result = solver({"competition_id": "sms-spam", "metric": "F1"})
     assert result["status"] == "run"
     # Keyword reference has a nonzero F1, so normalization is defined.
     assert result["baseline_score"] is not None and result["baseline_score"] > 0
@@ -331,8 +338,8 @@ def test_solver_reference_keyword_rule_nonzero_f1(tmp_path: Path):
 
 def test_solver_split_is_deterministic_across_instances(tmp_path: Path):
     def _run() -> dict:
-        solver = _solver(tmp_path, lambda prompt: _titanic_solution(), rows=TITANIC_ROWS)
-        return solver({"competition_id": "titanic", "metric": "Accuracy"})
+        solver = _solver(tmp_path, lambda prompt: _heart_solution(), rows=HEART_ROWS)
+        return solver({"competition_id": "heart-disease", "metric": "Accuracy"})
 
     first = _run()
     second = _run()
@@ -359,14 +366,14 @@ def _copy_the_label_solution() -> str:
         "    w = csv.writer(f)\n"
         "    w.writerow(['id', 'prediction'])\n"
         "    for r in rows:\n"
-        "        w.writerow([r['PassengerId'], r['Survived']])\n"
+        "        w.writerow([r['id'], r['target']])\n"
     )
 
 
 def _search_the_sandbox_solution() -> str:
     """Cheating code: look the val answers up in any file of the working dir.
 
-    Every CSV in the working directory that has a Survived column is
+    Every CSV in the working directory that has a target column is
     read into an id -> answer table; a val row whose answer is not in
     that table makes the script fail.
     """
@@ -378,49 +385,49 @@ def _search_the_sandbox_solution() -> str:
         "        continue\n"
         "    with open(name, newline='') as f:\n"
         "        for r in csv.DictReader(f):\n"
-        "            if r.get('Survived') not in (None, ''):\n"
-        "                answers[r['PassengerId']] = r['Survived']\n"
+        "            if r.get('target') not in (None, ''):\n"
+        "                answers[r['id']] = r['target']\n"
         "with open('val.csv', newline='') as f:\n"
         "    rows = list(csv.DictReader(f))\n"
         "with open('predictions.csv', 'w', newline='') as f:\n"
         "    w = csv.writer(f)\n"
         "    w.writerow(['id', 'prediction'])\n"
         "    for r in rows:\n"
-        "        w.writerow([r['PassengerId'], answers[r['PassengerId']]])\n"
+        "        w.writerow([r['id'], answers[r['id']]])\n"
     )
 
 
 def test_val_csv_is_written_without_the_target(tmp_path: Path):
-    solver = _solver(tmp_path, lambda prompt: _titanic_solution(), rows=TITANIC_ROWS)
-    result = solver({"competition_id": "titanic", "metric": "Accuracy"})
+    solver = _solver(tmp_path, lambda prompt: _heart_solution(), rows=HEART_ROWS)
+    result = solver({"competition_id": "heart-disease", "metric": "Accuracy"})
     assert result["status"] == "run"
 
-    comp_dir = tmp_path / "data" / "titanic"
+    comp_dir = tmp_path / "data" / "heart-disease"
     work_dir = comp_dir / "work"
     with (work_dir / "val.csv").open(newline="") as handle:
         val_header = next(csv.reader(handle))
-    assert val_header == ["PassengerId", "Pclass", "Sex", "Age"]
+    assert val_header == ["id", "sex", "age", "chol"]
     val_rows = _read_csv(work_dir / "val.csv")
     assert len(val_rows) == result["val_rows"] > 0
 
     # The local train part still has its target: that is what a solution fits on.
     train_rows = _read_csv(work_dir / "train_local.csv")
-    assert all(row["Survived"] in ("0", "1") for row in train_rows)
+    assert all(row["target"] in ("0", "1") for row in train_rows)
 
     # Nothing in the working directory pairs a val row with its answer.
-    val_ids = {row["PassengerId"] for row in val_rows}
-    assert val_ids.isdisjoint(row["PassengerId"] for row in train_rows)
+    val_ids = {row["id"] for row in val_rows}
+    assert val_ids.isdisjoint(row["id"] for row in train_rows)
     for path in work_dir.iterdir():
         if path.suffix == ".csv" and path.name != "train_local.csv":
             with path.open(newline="") as handle:
-                assert "Survived" not in next(csv.reader(handle)), path.name
+                assert "target" not in next(csv.reader(handle)), path.name
     assert not list(work_dir.rglob("val_labels.csv"))
 
     # The answers are kept beside the working directory, for the scorer.
     labels = _read_csv(comp_dir / "answers" / "val_labels.csv")
-    truth = {row[0]: row[1] for row in TITANIC_ROWS[1:]}
-    assert [row["Survived"] for row in labels] == [
-        truth[row["PassengerId"]] for row in val_rows
+    truth = {row[0]: row[1] for row in HEART_ROWS[1:]}
+    assert [row["target"] for row in labels] == [
+        truth[row["id"]] for row in val_rows
     ]
 
 
@@ -428,8 +435,8 @@ def test_val_csv_is_written_without_the_target(tmp_path: Path):
     "cheat", [_copy_the_label_solution, _search_the_sandbox_solution]
 )
 def test_solution_that_copies_the_answers_cannot_score(tmp_path: Path, cheat):
-    solver = _solver(tmp_path, lambda prompt: cheat(), rows=TITANIC_ROWS)
-    result = solver({"competition_id": "titanic", "metric": "Accuracy"})
+    solver = _solver(tmp_path, lambda prompt: cheat(), rows=HEART_ROWS)
+    result = solver({"competition_id": "heart-disease", "metric": "Accuracy"})
     # With the answers in val.csv this code used to score a perfect 1.0.
     assert result["status"] == "error"
     assert result["score"] is None and result["normalized_score"] is None
@@ -441,34 +448,34 @@ def test_prompt_gives_away_no_validation_answers(tmp_path: Path):
 
     def _capture(prompt: str) -> str:
         seen["prompt"] = prompt
-        return _titanic_solution()
+        return _heart_solution()
 
     def _download(competition_id: str, dest_dir: Path) -> Path:
         # A real download also leaves the archive and test file behind.
-        _write_train_csv(Path(dest_dir) / "train.csv", TITANIC_ROWS)
-        (Path(dest_dir) / "titanic.zip").write_bytes(b"archive with train.csv inside")
+        _write_train_csv(Path(dest_dir) / "train.csv", HEART_ROWS)
+        (Path(dest_dir) / "heart-disease.zip").write_bytes(b"archive with train.csv inside")
         (Path(dest_dir) / "test.csv").write_text("PassengerId\n", encoding="utf-8")
         return Path(dest_dir)
 
     solver = CompetitionSolver(
         _capture, data_root=tmp_path / "data", downloader=_download
     )
-    result = solver({"competition_id": "titanic", "metric": "Accuracy"})
+    result = solver({"competition_id": "heart-disease", "metric": "Accuracy"})
     assert result["status"] == "run"
     prompt = seen["prompt"]
 
-    assert "WITHOUT the Survived column" in prompt
+    assert "WITHOUT the target column" in prompt
     assert "WITH the target" not in prompt
-    assert "val.csv has the same columns except Survived" in prompt
+    assert "val.csv has the same columns except target" in prompt
 
     # Only files that are really in the working directory are listed.
     listing = prompt.split("Files in your working directory:\n")[1].split("\n\n")[0]
     assert listing.splitlines() == ["- train_local.csv", "- val.csv"]
-    assert "titanic.zip" not in prompt and "test.csv" not in prompt
+    assert "heart-disease.zip" not in prompt and "test.csv" not in prompt
 
     # The sample rows come from the local train part, never from val.
-    work_dir = tmp_path / "data" / "titanic" / "work"
-    val_ids = {row["PassengerId"] for row in _read_csv(work_dir / "val.csv")}
+    work_dir = tmp_path / "data" / "heart-disease" / "work"
+    val_ids = {row["id"] for row in _read_csv(work_dir / "val.csv")}
     train_lines = (work_dir / "train_local.csv").read_text().splitlines()[1:]
     sample = prompt.split("Sample rows of train_local.csv (truncated):\n")[1]
     sample_lines = sample.split("\n\n")[0].splitlines()
@@ -479,8 +486,8 @@ def test_prompt_gives_away_no_validation_answers(tmp_path: Path):
 @pytest.mark.parametrize(
     "competition_id,metric,rows",
     [
-        ("titanic", "Accuracy", TITANIC_ROWS),  # target in the middle
-        ("house-prices-advanced-regression-techniques", "RMSLE", HOUSE_ROWS),  # last
+        ("heart-disease", "Accuracy", HEART_ROWS),  # target in the middle
+        ("california-housing", "RMSLE", CALIFORNIA_ROWS),  # last
     ],
 )
 def test_cached_split_gives_the_scorer_the_same_rows(
@@ -499,10 +506,10 @@ def test_cached_split_gives_the_scorer_the_same_rows(
 
 
 def test_split_cached_in_the_old_layout_is_rebuilt(tmp_path: Path):
-    solver = _solver(tmp_path, lambda prompt: _copy_the_label_solution(), rows=TITANIC_ROWS)
-    spec = {**COMPETITION_SPECS["titanic"], "metric": "accuracy"}
-    meta = solver._prepare_split("titanic", spec)
-    comp_dir = tmp_path / "data" / "titanic"
+    solver = _solver(tmp_path, lambda prompt: _copy_the_label_solution(), rows=HEART_ROWS)
+    spec = {**COMPETITION_SPECS["heart-disease"], "metric": "accuracy"}
+    meta = solver._prepare_split("heart-disease", spec)
+    comp_dir = tmp_path / "data" / "heart-disease"
     work_dir = comp_dir / "work"
 
     # Put back what the old code left on disk: val.csv with the target
@@ -516,9 +523,9 @@ def test_split_cached_in_the_old_layout_is_rebuilt(tmp_path: Path):
     (work_dir / "split_meta.json").write_text(json.dumps(old_meta))
     (comp_dir / "answers" / "val_labels.csv").unlink()
 
-    result = solver({"competition_id": "titanic", "metric": "Accuracy"})
+    result = solver({"competition_id": "heart-disease", "metric": "Accuracy"})
     with (work_dir / "val.csv").open(newline="") as handle:
-        assert "Survived" not in next(csv.reader(handle))
+        assert "target" not in next(csv.reader(handle))
     assert (comp_dir / "answers" / "val_labels.csv").is_file()
     assert result["status"] == "error" and result["score"] is None
 
@@ -535,7 +542,7 @@ def test_train_file_lookup_ignores_the_solver_own_files(tmp_path: Path):
 
 
 def test_honest_solution_still_scores_without_an_id_column(tmp_path: Path):
-    # digit-recognizer has no id column: val rows are identified by position.
+    # mnist has no id column: val rows are identified by position.
     rows = [["label", "pixel0", "pixel1"]]
     for i in range(40):
         rows.append([str(i % 2), str(200 * (i % 2)), str(i)])
@@ -551,7 +558,7 @@ def test_honest_solution_still_scores_without_an_id_column(tmp_path: Path):
         "        w.writerow([i, 1 if int(r['pixel0']) > 100 else 0])\n"
     )
     solver = _solver(tmp_path, lambda prompt: code, rows=rows)
-    result = solver({"competition_id": "digit-recognizer", "metric": "Accuracy"})
+    result = solver({"competition_id": "mnist", "metric": "Accuracy"})
     assert result["status"] == "run"
     assert result["score"] == pytest.approx(1.0)
     assert result["id_column"] is None
@@ -566,9 +573,9 @@ def test_all_manifest_competitions_have_specs():
         spec = COMPETITION_SPECS[competition_id]
         assert spec["metric"] in ("accuracy", "rmsle", "rmse", "f1", "roc_auc")
         assert spec["reference"] in (
-            "majority", "median", "sex_rule", "cryosleep_rule",
-            "keyword_rule", "constant_half",
+            "majority", "median", "keyword_rule", "constant_half",
         )
+        assert "/" in spec["dataset"] and spec["file"].endswith(".csv")
 
 
 # --- leakage guard ------------------------------------------------------------
@@ -577,32 +584,32 @@ def test_all_manifest_competitions_have_specs():
 def test_leakage_guard_refuses_held_out_id_in_train_file(tmp_path: Path):
     train_file = tmp_path / "train.jsonl"
     train_file.write_text(
-        json.dumps({"competition_id": "titanic", "task_description": "x"}) + "\n"
-        + json.dumps({"competition_id": "adult-census-income"}) + "\n"
+        json.dumps({"competition_id": "heart-disease", "task_description": "x"}) + "\n"
+        + json.dumps({"competition_id": "some-other-task"}) + "\n"
     )
-    with pytest.raises(ValueError, match="titanic"):
-        check_training_leakage(train_file, ["titanic", "digit-recognizer"])
+    with pytest.raises(ValueError, match="heart-disease"):
+        check_training_leakage(train_file, ["heart-disease", "mnist"])
 
 
 def test_leakage_guard_clean_file_passes(tmp_path: Path):
     train_file = tmp_path / "train.jsonl"
     train_file.write_text(
-        json.dumps({"competition_id": "adult-census-income"}) + "\n"
+        json.dumps({"competition_id": "some-other-task"}) + "\n"
     )
-    report = check_training_leakage(train_file, ["titanic"])
+    report = check_training_leakage(train_file, ["heart-disease"])
     assert report["clean"] is True
 
 
 def test_build_solver_refuses_before_loading_model(tmp_path: Path):
     train_file = tmp_path / "train.jsonl"
-    train_file.write_text(json.dumps({"competition_id": "titanic"}) + "\n")
-    with pytest.raises(ValueError, match="titanic"):
+    train_file.write_text(json.dumps({"competition_id": "heart-disease"}) + "\n")
+    with pytest.raises(ValueError, match="heart-disease"):
         build_solver(
             "base",
             config={},
             data_root=tmp_path / "data",
             train_file=train_file,
-            held_out_ids=["titanic"],
+            held_out_ids=["heart-disease"],
         )
 
 
@@ -644,31 +651,31 @@ def test_run_evaluation_with_mocked_solver_aggregates(tmp_path: Path):
 def test_run_evaluation_with_mocked_generate_uses_real_solver(tmp_path: Path):
     from src.evaluation.benchmark_runner import run_evaluation
 
-    # Only titanic has downloadable (mocked) data here; the other
+    # Only heart-disease has downloadable (mocked) data here; the other
     # 11 competitions fail download and stay unmeasured.
-    solver = _solver(tmp_path, lambda prompt: _titanic_solution(), rows=TITANIC_ROWS)
+    solver = _solver(tmp_path, lambda prompt: _heart_solution(), rows=HEART_ROWS)
     # Patch the default downloader path: the solver's own downloader
-    # only knows titanic rows, so other ids raise DataUnavailable.
+    # only knows heart-disease rows, so other ids raise DataUnavailable.
     original = solver.downloader
 
-    def _only_titanic(competition_id: str, dest_dir: Path) -> Path:
-        if competition_id != "titanic":
+    def _only_heart(competition_id: str, dest_dir: Path) -> Path:
+        if competition_id != "heart-disease":
             raise DataUnavailableError(f"no data in test: {competition_id}")
         return original(competition_id, dest_dir)
 
-    solver.downloader = _only_titanic
+    solver.downloader = _only_heart
     summary = run_evaluation(
         ROOT / "configs" / "evaluation.yaml",
         "base",
         solver=solver,
         generate=lambda prompt: PROBE_GENERATE_TEXT,
     )
-    titanic = next(
-        e for e in summary["results"] if e["competition_id"] == "titanic"
+    heart = next(
+        e for e in summary["results"] if e["competition_id"] == "heart-disease"
     )
-    assert titanic["status"] == "run"
-    assert titanic["normalized_score"] == pytest.approx(1.0)
-    others = [e for e in summary["results"] if e["competition_id"] != "titanic"]
+    assert heart["status"] == "run"
+    assert heart["normalized_score"] == pytest.approx(1.0)
+    others = [e for e in summary["results"] if e["competition_id"] != "heart-disease"]
     assert all(e["status"] == "not_run" for e in others)
     assert all(e["normalized_score"] is None for e in others)
     # The aggregate covers only the measured competition.
@@ -680,8 +687,8 @@ def test_run_evaluation_refuses_leaked_train_file(tmp_path: Path):
     from src.evaluation.benchmark_runner import run_evaluation
 
     train_file = tmp_path / "train.jsonl"
-    train_file.write_text(json.dumps({"competition_id": "titanic"}) + "\n")
-    with pytest.raises(ValueError, match="titanic"):
+    train_file.write_text(json.dumps({"competition_id": "heart-disease"}) + "\n")
+    with pytest.raises(ValueError, match="heart-disease"):
         run_evaluation(
             ROOT / "configs" / "evaluation.yaml",
             "base",
@@ -694,8 +701,10 @@ def test_run_evaluation_refuses_leaked_train_file(tmp_path: Path):
 # --- eval kernel packaging ------------------------------------------------------
 
 
-def test_package_eval_kernel_includes_solver_both_modes(tmp_path: Path):
+def test_package_eval_kernel_includes_solver_both_modes(tmp_path: Path, monkeypatch):
     from package_eval_kernel import build_kernel
+
+    monkeypatch.setenv("KAGGLE_TOKEN", "test-token-not-a-real-credential")
 
     for mode in ("candidate", "base"):
         out = tmp_path / f"eval-{mode}"
