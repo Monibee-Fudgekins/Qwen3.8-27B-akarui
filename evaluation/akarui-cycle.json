@@ -1,9 +1,10 @@
 {
   "cycle": "2026-12-27",
   "mode": "base",
-  "phase": "eval",
+  "phase": "failed",
   "train_kernel": "monibeefudgekins/akarui-sft-training",
   "eval_kernel": "monibeefudgekins/akarui-eval-baseline",
   "dispatched_at": "2026-12-27T19:36:10.488782+00:00",
-  "updated_at": "2026-12-27T19:36:10.488782+00:00"
+  "updated_at": "2026-12-27T22:03:23.817984+00:00",
+  "failure": "monibeefudgekins/akarui-eval-baseline error"
 }
