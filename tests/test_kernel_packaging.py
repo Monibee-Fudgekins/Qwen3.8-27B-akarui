@@ -20,6 +20,12 @@ from src.training.runtime_guard import RuntimeGuard, resolve_runtime_guard
 
 ROOT = Path(__file__).resolve().parent.parent
 
+
+@pytest.fixture(autouse=True)
+def _kaggle_token_env(monkeypatch):
+    """Eval packaging bakes KAGGLE_TOKEN and refuses without it."""
+    monkeypatch.setenv("KAGGLE_TOKEN", "test-token-not-a-real-credential")
+
 VALID_RECORDS = [
     {
         "competition_id": "some-other-competition",
@@ -889,3 +895,27 @@ def test_eval_notebook_installs_before_importing_torch():
         ROOT / "notebooks" / "07_evaluation.ipynb"
     ):
         assert "import torch" not in source
+
+
+def test_eval_package_refuses_without_kaggle_token(tmp_path: Path, monkeypatch):
+    repo = _minimal_eval_repo(tmp_path)
+    monkeypatch.delenv("KAGGLE_TOKEN", raising=False)
+    with pytest.raises(ValueError, match="KAGGLE_TOKEN is not set"):
+        package_eval_kernel.build_kernel(repo, tmp_path / "eval", "base")
+
+
+def test_eval_package_bakes_kaggle_token(tmp_path: Path):
+    repo = _minimal_eval_repo(tmp_path)
+    out = tmp_path / "eval"
+    package_eval_kernel.build_kernel(repo, out, "base")
+    notebook = json.loads((out / "07_evaluation.ipynb").read_text())
+    sources = [
+        "".join(cell.get("source", []))
+        for cell in notebook["cells"]
+        if cell.get("cell_type") == "code"
+    ]
+    assert any(
+        'os.environ["KAGGLE_TOKEN"] = '
+        "'test-token-not-a-real-credential'" in source
+        for source in sources
+    )

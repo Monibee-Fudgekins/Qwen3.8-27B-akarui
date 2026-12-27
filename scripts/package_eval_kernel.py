@@ -57,13 +57,22 @@ workflow at trigger time. Never include this directory's contents
 in a repo push. The README in ``kernels/eval/`` is the exception:
 it is committed documentation and preserved across rebuilds.
 
-No credentials are read, written, or printed by this script.
+Credential: the eval kernel downloads benchmark competitions
+in-kernel, which needs Kaggle auth there. The workflows already hold
+``KAGGLE_TOKEN`` (the same repository secret that pushes the
+notebooks), so the packager bakes it from the environment into the
+packaged notebook copy -- private kernel, never committed, never
+printed -- the same way it bakes the mode. Packaging refuses when
+``KAGGLE_TOKEN`` is unset, so an unauthenticated eval kernel (the
+2026-12-23 baseline run: 0/12 scored, every download failed auth)
+can never be pushed again. No Kaggle User Secret needs attaching.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import sys
@@ -194,7 +203,7 @@ def _verify_install_cell(notebook_path: Path) -> None:
         )
 
 
-def _bake_mode(notebook_path: Path, mode: str) -> None:
+def _bake_mode(notebook_path: Path, mode: str, kaggle_token: str) -> None:
     """Rewrite the mode default in the packaged notebook to ``mode``.
 
     The notebook reads ``eval-mode.json`` only when the file exists,
@@ -202,6 +211,12 @@ def _bake_mode(notebook_path: Path, mode: str) -> None:
     carry the mode itself. Exactly one ``mode = "candidate"`` line
     must exist in a code cell; anything else is a refusal, so a
     silently wrong mode can never be packaged.
+
+    The same cell also receives the Kaggle credential: a line setting
+    ``os.environ["KAGGLE_TOKEN"]`` is inserted right after the mode
+    line, before ``scripts/evaluate.py`` is launched as a subprocess
+    (which inherits the environment). ``scripts/kaggle_auth.py``
+    in-kernel reads it from there. The token value is never printed.
     """
     notebook = _notebook_cells(notebook_path)
     replaced = 0
@@ -214,6 +229,11 @@ def _bake_mode(notebook_path: Path, mode: str) -> None:
             if line.strip() == MODE_DEFAULT_LINE:
                 newline = "\n" if line.endswith("\n") else ""
                 lines[index] = f'mode = "{mode}"{newline}'
+                lines.insert(
+                    index + 1,
+                    'os.environ["KAGGLE_TOKEN"] = '
+                    f"{kaggle_token!r}\n",
+                )
                 replaced += 1
         cell["source"] = lines
     if replaced != 1:
@@ -224,13 +244,24 @@ def _bake_mode(notebook_path: Path, mode: str) -> None:
     _write_notebook(notebook_path, notebook)
 
 
-def build_kernel(repo_root: Path, out_dir: Path, mode: str) -> dict:
+def build_kernel(
+    repo_root: Path, out_dir: Path, mode: str, kaggle_token: str | None = None
+) -> dict:
     """Assemble the eval kernel directory. Returns a summary dict.
 
     Raises:
         ValueError: On any refusal (unknown mode, missing required
             files, unsafe output location).
     """
+    if kaggle_token is None:
+        kaggle_token = os.environ.get("KAGGLE_TOKEN", "")
+    if not kaggle_token.strip():
+        raise ValueError(
+            "refusing to package: KAGGLE_TOKEN is not set in the "
+            "environment; the eval kernel downloads benchmark "
+            "competitions in-kernel and would score 0/12 without "
+            "Kaggle auth (2026-12-23 baseline run)"
+        )
     if mode not in KERNEL_IDS:
         raise ValueError(
             f"refusing to package: unknown eval mode {mode!r}; "
@@ -271,7 +302,7 @@ def build_kernel(repo_root: Path, out_dir: Path, mode: str) -> dict:
     # mode into it.
     _verify_bootstrap_cell(out_dir / NOTEBOOK_FILE)
     _verify_install_cell(out_dir / NOTEBOOK_FILE)
-    _bake_mode(out_dir / NOTEBOOK_FILE, mode)
+    _bake_mode(out_dir / NOTEBOOK_FILE, mode, kaggle_token)
     for dirname in ("src", "scripts", "configs", "evaluation"):
         shutil.copytree(
             repo_root / dirname,
