@@ -1,9 +1,10 @@
 {
   "cycle": "2026-12-28",
   "mode": "base",
-  "phase": "eval",
+  "phase": "failed",
   "train_kernel": "monibeefudgekins/akarui-sft-training",
   "eval_kernel": "monibeefudgekins/akarui-eval-baseline",
   "dispatched_at": "2026-12-28T02:03:38.983308+00:00",
-  "updated_at": "2026-12-28T02:03:38.983308+00:00"
+  "updated_at": "2026-12-28T16:17:11.358472+00:00",
+  "failure": "base-model evaluation finished without a recordable measured score; baseline not recorded"
 }
