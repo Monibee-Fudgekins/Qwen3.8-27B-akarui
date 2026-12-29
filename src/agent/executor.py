@@ -68,7 +68,17 @@ class Executor:
         default_timeout_s: int = 600,
         default_memory_mb: int = 4096,
     ) -> None:
-        self.sandbox_dir = Path(sandbox_dir)
+        # Resolve to an absolute path: run_code passes
+        # ``sandbox_dir / "generated.py"`` as the script argument
+        # AND ``cwd=sandbox_dir``. With a relative sandbox_dir
+        # (e.g. the eval solver's ``evaluation-data/<task>/work``)
+        # the interpreter resolves the script path against the
+        # child cwd, doubling it
+        # (``evaluation-data/<task>/work/evaluation-data/...``)
+        # and exits 2 without running anything (2026-12-28
+        # baseline eval, 10/12 tasks). Absolute paths make the
+        # script argument and the cwd agree.
+        self.sandbox_dir = Path(sandbox_dir).expanduser().resolve()
         self.sandbox_dir.mkdir(parents=True, exist_ok=True)
         self.default_timeout_s = default_timeout_s
         self.default_memory_mb = default_memory_mb

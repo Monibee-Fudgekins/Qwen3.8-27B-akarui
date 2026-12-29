@@ -119,6 +119,7 @@ solver never writes to training data.
 
 from __future__ import annotations
 
+import codecs
 import csv
 import hashlib
 import json
@@ -150,6 +151,14 @@ EXECUTION_MEMORY_MB = 4096
 SCHEMA_SAMPLE_ROWS = 2000
 #: Max characters of sample rows embedded in the prompt.
 PROMPT_SAMPLE_CHARS = 2000
+#: Max schema lines embedded in the prompt. Wide tables (mnist:
+#: 785 pixel columns) otherwise produce a multi-thousand-token
+#: prompt whose prefill logits ([1, prompt_len, vocab=248320])
+#: OOM a T4 during generation (2026-12-28 baseline eval: tried
+#: to allocate 8.51 GiB). Wider schemas are summarized: first
+#: and last columns named, the omitted middle counted by type.
+#: The generated solution reads the real header from the CSV.
+MAX_PROMPT_SCHEMA_COLUMNS = 64
 
 #: Metric string (as written in the manifest) -> canonical metric key.
 METRIC_ALIASES = {
@@ -433,6 +442,34 @@ SPLIT_FORMAT = 3
 VAL_LABELS_FILE = Path("answers") / "val_labels.csv"
 
 
+# --- external CSV encoding --------------------------------------------------
+
+
+def _detect_csv_encoding(path: str | Path) -> str:
+    """Encoding to read an external CSV with: UTF-8, else latin-1.
+
+    Downloaded dataset CSVs are not all UTF-8: the sms-spam
+    ``spam.csv`` is latin-1 (``\xa3`` etc.), and opening it as
+    strict UTF-8 killed the split with a decode error
+    (2026-12-28 baseline eval). Validate the whole file as
+    UTF-8 (BOM tolerated) with an incremental decoder -- a
+    prefix sample could miss a late invalid byte and fail
+    mid-split after partial output -- and fall back to
+    latin-1, which decodes any byte sequence and preserves
+    the characters. Split outputs are always written UTF-8,
+    so generated code and the scorer see one encoding.
+    """
+    decoder = codecs.getincrementaldecoder("utf-8-sig")()
+    try:
+        with Path(path).open("rb") as handle:
+            while chunk := handle.read(1024 * 1024):
+                decoder.decode(chunk)
+            decoder.decode(b"", final=True)
+    except UnicodeDecodeError:
+        return "latin-1"
+    return "utf-8-sig"
+
+
 # --- prompt -----------------------------------------------------------------
 
 
@@ -474,9 +511,31 @@ def build_prompt(
         else "There is no ID column: val rows are identified by their "
         "0-based row position in val.csv (0, 1, 2, ...); use that as id."
     )
-    schema_lines = "\n".join(
-        f"- {name}: {column_types.get(name, 'string')}" for name in columns
-    )
+    if len(columns) <= MAX_PROMPT_SCHEMA_COLUMNS:
+        schema_lines = "\n".join(
+            f"- {name}: {column_types.get(name, 'string')}"
+            for name in columns
+        )
+    else:
+        head = columns[:32]
+        tail = columns[-8:]
+        omitted = columns[len(head):-len(tail)]
+        omitted_types: dict[str, int] = {}
+        for name in omitted:
+            kind = column_types.get(name, "string")
+            omitted_types[kind] = omitted_types.get(kind, 0) + 1
+        type_summary = ", ".join(
+            f"{count} {kind}" for kind, count in sorted(omitted_types.items())
+        )
+        schema_lines = "\n".join(
+            [f"- {name}: {column_types.get(name, 'string')}" for name in head]
+            + [
+                f"- ... {len(omitted)} more columns omitted from this "
+                f"prompt ({type_summary}); read the full header from "
+                f"train_local.csv ..."
+            ]
+            + [f"- {name}: {column_types.get(name, 'string')}" for name in tail]
+        )
     return (
         f"You are solving the held-out benchmark task "
         f"'{competition_id}' "
@@ -725,28 +784,47 @@ class ModelGenerator:
             return_tensors="pt",
         )
         device = next(self.model.parameters()).device
-        if hasattr(inputs, "items") and "input_ids" in inputs:
-            inputs = {k: v.to(device) for k, v in inputs.items()}
-            prompt_len = inputs["input_ids"].shape[1]
-            with torch.no_grad():
-                outputs = self.model.generate(
-                    **inputs,
-                    do_sample=False,
-                    max_new_tokens=self.max_new_tokens,
-                    pad_token_id=self.tokenizer.eos_token_id,
-                )
-        else:
-            inputs = inputs.to(device)
-            prompt_len = inputs.shape[1]
-            with torch.no_grad():
-                outputs = self.model.generate(
-                    inputs,
-                    do_sample=False,
-                    max_new_tokens=self.max_new_tokens,
-                    pad_token_id=self.tokenizer.eos_token_id,
-                )
-        generated = outputs[0][prompt_len:]
-        return self.tokenizer.decode(generated, skip_special_tokens=True)
+        # The training loader sets model.config.use_cache=False
+        # (gradient checkpointing); generation must not inherit
+        # it. Without a KV cache every decode step re-runs the
+        # full prompt+generated sequence and materializes
+        # logits for every position ([1, seq_len, 248320]) --
+        # the mnist prompt OOMed a T4 that way (2026-12-28).
+        # use_cache=True keeps decode to one position per step.
+        # empty_cache around the call returns the previous
+        # task's fragmented blocks before this task allocates.
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        try:
+            if hasattr(inputs, "items") and "input_ids" in inputs:
+                inputs = {k: v.to(device) for k, v in inputs.items()}
+                prompt_len = inputs["input_ids"].shape[1]
+                with torch.no_grad():
+                    outputs = self.model.generate(
+                        **inputs,
+                        do_sample=False,
+                        use_cache=True,
+                        max_new_tokens=self.max_new_tokens,
+                        pad_token_id=self.tokenizer.eos_token_id,
+                    )
+            else:
+                inputs = inputs.to(device)
+                prompt_len = inputs.shape[1]
+                with torch.no_grad():
+                    outputs = self.model.generate(
+                        inputs,
+                        do_sample=False,
+                        use_cache=True,
+                        max_new_tokens=self.max_new_tokens,
+                        pad_token_id=self.tokenizer.eos_token_id,
+                    )
+            generated = outputs[0][prompt_len:]
+            return self.tokenizer.decode(
+                generated, skip_special_tokens=True
+            )
+        finally:
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
 
 def load_model_for_eval(model_ref: str, config: dict):
@@ -764,6 +842,13 @@ def load_model_for_eval(model_ref: str, config: dict):
     )
 
     model = load_base_model(config)
+    # load_base_model disables the KV cache for training;
+    # evaluation only generates, so turn it back on (see
+    # ModelGenerator: cacheless decode OOMed on mnist).
+    model.config.use_cache = True
+    generation_config = getattr(model, "generation_config", None)
+    if generation_config is not None:
+        generation_config.use_cache = True
     if model_ref != "base":
         from peft import PeftModel  # noqa: PLC0415 - lazy
 
@@ -907,7 +992,9 @@ class CompetitionSolver:
 
         work_dir.mkdir(parents=True, exist_ok=True)
         labels_file.parent.mkdir(parents=True, exist_ok=True)
-        with train_file.open("r", encoding="utf-8", newline="") as handle:
+        with train_file.open(
+            "r", encoding=_detect_csv_encoding(train_file), newline=""
+        ) as handle:
             reader = csv.reader(handle)
             header = next(reader)
             if spec.get("target") and spec["target"] in header:
@@ -1086,7 +1173,9 @@ class CompetitionSolver:
             for i, row in enumerate(val_rows)
         ]
         predictions: dict[str, float] = {}
-        with predictions_path.open("r", encoding="utf-8", newline="") as handle:
+        with predictions_path.open(
+            "r", encoding=_detect_csv_encoding(predictions_path), newline=""
+        ) as handle:
             reader = csv.DictReader(handle)
             if reader.fieldnames is None or "id" not in [
                 (name or "").strip().lower() for name in reader.fieldnames
