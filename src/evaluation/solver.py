@@ -408,24 +408,97 @@ def canonical_metric(metric: str) -> str:
 
 
 _CODE_FENCE_RE = re.compile(
-    r"```(?:python|py)?\s*\n(.*?)\n?```", re.DOTALL | re.IGNORECASE
+    r"```(?:python|py)?[ \t]*\n(.*?)\n?```", re.DOTALL | re.IGNORECASE
 )
+# A final fence the generation budget cut off before closing.
+_OPEN_FENCE_RE = re.compile(
+    r"```(?:python|py)?[ \t]*\n(.*)\Z", re.DOTALL | re.IGNORECASE
+)
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_CODE_START_RE = re.compile(
+    r"^(?:import\s|from\s+\S+\s+import\s|def\s|class\s|"
+    r"if\s+__name__)"
+)
+
+
+def _compiles(code: str) -> bool:
+    try:
+        compile(code, "<generated>", "exec")
+    except (SyntaxError, ValueError):
+        return False
+    return True
+
+
+def _code_score(code: str) -> tuple:
+    """Rank candidate code blocks: a real solution beats a fragment.
+
+    The 2026-12-29 baseline run showed why first-fence wins is wrong:
+    the thinking model spent its 4096-token budget reasoning, and the
+    only fences in several outputs wrapped short fragments quoted
+    inside that reasoning (adult-census-income extracted a 204-byte
+    ``check_array`` snippet; heart-disease/abalone/wine-quality
+    extracted partial functions that never wrote predictions.csv).
+    Prefer compilable blocks that mention predictions.csv, then
+    blocks with imports, then longer blocks.
+    """
+    return (
+        _compiles(code),
+        "predictions.csv" in code,
+        bool(re.search(r"^\s*(?:import|from)\s", code, re.MULTILINE)),
+        len(code),
+    )
 
 
 def extract_code(generated_text: str) -> str:
     """Extract Python code from generated text.
 
-    Prefers the first fenced `````python`` block; falls back to the
-    whole text when there is no fence. Raises ValueError on empty
-    output -- an empty generation is never executed as a no-op.
+    Strips ``<think>`` reasoning, then picks the best fenced block
+    (see :func:`_code_score`), including a final unclosed fence.
+    Without any fence, accepts the whole text only when it compiles,
+    else salvages the longest compilable suffix starting at a
+    top-level code line. Raises ValueError when nothing compilable
+    is present -- reasoning prose is never executed as code; the
+    caller treats that as a generation failure and may retry.
     """
     if not generated_text or not generated_text.strip():
         raise ValueError("model generated no text")
-    match = _CODE_FENCE_RE.search(generated_text)
-    code = match.group(1) if match else generated_text
-    if not code.strip():
-        raise ValueError("model generated no code")
-    return code.strip() + "\n"
+    text = _THINK_BLOCK_RE.sub("", generated_text)
+    # An unclosed <think> means the budget died mid-reasoning; only
+    # text before it (rare) can hold a solution.
+    unclosed = text.lower().find("<think>")
+    if unclosed != -1:
+        text = text[:unclosed]
+    if not text.strip():
+        raise ValueError("model generated only reasoning, no code")
+    candidates = [m.group(1) for m in _CODE_FENCE_RE.finditer(text)]
+    tail = _OPEN_FENCE_RE.search(text)
+    if tail and tail.group(1).strip() not in [c.strip() for c in candidates]:
+        candidates.append(tail.group(1))
+    candidates = [c for c in candidates if c.strip()]
+    if candidates:
+        best = max(candidates, key=_code_score)
+        if _compiles(best):
+            return best.strip() + "\n"
+        raise ValueError(
+            "extracted code does not compile "
+            f"({len(candidates)} fenced block(s), best {len(best)} chars)"
+        )
+    if _compiles(text):
+        return text.strip() + "\n"
+    lines = text.splitlines()
+    salvaged = []
+    for i, line in enumerate(lines):
+        if _CODE_START_RE.match(line):
+            suffix = "\n".join(lines[i:])
+            if _compiles(suffix):
+                salvaged.append(suffix)
+    if salvaged:
+        return max(salvaged, key=_code_score).strip() + "\n"
+    raise ValueError(
+        "no compilable Python code in generated text "
+        f"({len(generated_text)} chars; likely reasoning prose or "
+        "a truncated fragment)"
+    )
 
 
 #: Version of the on-disk split layout. Version 2 writes ``val.csv``
@@ -566,9 +639,16 @@ def build_prompt(
         f"directory. Fit only on train_local.csv; val.csv holds no "
         f"target values and they must not be obtained any other way.\n"
         f"- The code must run with `python solution.py` and finish "
-        f"quickly on the data given.\n\n"
-        f"Reply with only the Python code in a single ```python "
-        f"fenced block, nothing else."
+        f"quickly on the data given.\n"
+        f"- Output a COMPLETE program: every name you use must be "
+        f"imported or defined in the code; no placeholders, no "
+        f"ellipsis, no fragments. The program must actually write "
+        f"predictions.csv before it exits. Keep it under about 200 "
+        f"lines; a short working solution beats a long unfinished "
+        f"one.\n\n"
+        f"Do not reason or explain in your reply. Reply with only "
+        f"the Python code in a single ```python fenced block, "
+        f"nothing else."
     )
 
 
@@ -777,12 +857,28 @@ class ModelGenerator:
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(self.seed)
         messages = [{"role": "user", "content": prompt}]
-        inputs = self.tokenizer.apply_chat_template(
-            messages,
-            tokenize=True,
-            add_generation_prompt=True,
-            return_tensors="pt",
-        )
+        # The base model is a thinking model: with the chat
+        # template's default it spends the whole max_new_tokens
+        # budget reasoning and never reaches the code fence
+        # (2026-12-29 baseline: 7/12 outputs were pure reasoning
+        # prose truncated mid-thought). Disable thinking so the
+        # budget goes to the solution. Templates that do not know
+        # the kwarg raise TypeError; fall back to the default.
+        try:
+            inputs = self.tokenizer.apply_chat_template(
+                messages,
+                tokenize=True,
+                add_generation_prompt=True,
+                return_tensors="pt",
+                enable_thinking=False,
+            )
+        except TypeError:
+            inputs = self.tokenizer.apply_chat_template(
+                messages,
+                tokenize=True,
+                add_generation_prompt=True,
+                return_tensors="pt",
+            )
         device = next(self.model.parameters()).device
         # The training loader sets model.config.use_cache=False
         # (gradient checkpointing); generation must not inherit
@@ -900,6 +996,30 @@ def check_training_leakage(
             + "; refusing to evaluate a contaminated benchmark"
         )
     return report
+
+
+def _repair_prompt(prompt: str, failure: str, code: str | None) -> str:
+    """Follow-up prompt after a failed attempt at one task."""
+    previous = ""
+    if code:
+        previous = (
+            "\n\nYour previous attempt was:\n```python\n"
+            + code[:6000]
+            + "\n```"
+        )
+    return (
+        prompt
+        + "\n\nYour previous attempt failed: "
+        + failure
+        + previous
+        + "\n\nWrite a corrected COMPLETE program. Import every "
+        "name you use, define everything you call, and make sure "
+        "the program writes predictions.csv (id,prediction) in the "
+        "working directory before exiting. Keep it short and "
+        "simple. Do not reason or explain. Reply with only the "
+        "Python code in a single ```python fenced block, nothing "
+        "else."
+    )
 
 
 # --- the solver -----------------------------------------------------------------
@@ -1323,50 +1443,60 @@ class CompetitionSolver:
             sample_rows=meta["sample_rows"],
             files=files,
         )
-        try:
-            generated_text = self.generate(prompt)
-            code = extract_code(generated_text)
-        except Exception as exc:  # noqa: BLE001 - generation failure is unmeasured
-            return {
-                "status": "error",
-                "score": None,
-                "normalized_score": None,
-                "submission_valid": None,
-                "baseline_score": reference_score,
-                "metric_direction": direction,
-                "error": f"generation failed for {competition_id}: {exc}",
-            }
-        executor = self.executor_factory(work_dir)
-        result = executor.run_code(code)
-        if result.timed_out:
-            return {
-                "status": "error",
-                "score": None,
-                "normalized_score": None,
-                "submission_valid": None,
-                "baseline_score": reference_score,
-                "metric_direction": direction,
-                "error": (
-                    f"solution for {competition_id} timed out after "
-                    f"{self.execution_timeout_s}s"
-                ),
-            }
-        if not result.succeeded:
-            return {
-                "status": "error",
-                "score": None,
-                "normalized_score": None,
-                "submission_valid": None,
-                "baseline_score": reference_score,
-                "metric_direction": direction,
-                "error": (
+        # Generate, extract, execute -- with ONE automatic repair
+        # retry. A single greedy generation that reasons instead of
+        # coding, emits a fragment, crashes on a missing import, or
+        # never writes predictions.csv used to zero the task
+        # (10/12 in the 2026-12-29 baseline). The retry feeds the
+        # exact failure back and re-asks for a complete program.
+        # Timeouts are not retried: re-running a slow solution
+        # would burn the execution budget twice.
+        predictions_path = work_dir / "predictions.csv"
+        attempt_prompt = prompt
+        failure = None
+        for attempt in range(2):
+            if predictions_path.is_file():
+                predictions_path.unlink()
+            try:
+                generated_text = self.generate(attempt_prompt)
+                code = extract_code(generated_text)
+            except Exception as exc:  # noqa: BLE001 - unmeasured, retry once
+                failure = f"generation failed for {competition_id}: {exc}"
+                attempt_prompt = _repair_prompt(prompt, failure, None)
+                continue
+            executor = self.executor_factory(work_dir)
+            result = executor.run_code(code)
+            if result.timed_out:
+                return {
+                    "status": "error",
+                    "score": None,
+                    "normalized_score": None,
+                    "submission_valid": None,
+                    "baseline_score": reference_score,
+                    "metric_direction": direction,
+                    "error": (
+                        f"solution for {competition_id} timed out after "
+                        f"{self.execution_timeout_s}s"
+                    ),
+                }
+            if not result.succeeded:
+                failure = (
                     f"solution for {competition_id} exited with code "
                     f"{result.returncode}: "
                     f"{(result.stderr or '').strip()[:500]}"
-                ),
-            }
-        predictions_path = work_dir / "predictions.csv"
-        if not predictions_path.is_file():
+                )
+                attempt_prompt = _repair_prompt(prompt, failure, code)
+                continue
+            if not predictions_path.is_file():
+                failure = (
+                    f"solution for {competition_id} wrote no "
+                    "predictions.csv"
+                )
+                attempt_prompt = _repair_prompt(prompt, failure, code)
+                continue
+            failure = None
+            break
+        if failure is not None:
             return {
                 "status": "error",
                 "score": None,
@@ -1374,7 +1504,7 @@ class CompetitionSolver:
                 "submission_valid": False,
                 "baseline_score": reference_score,
                 "metric_direction": direction,
-                "error": f"solution for {competition_id} wrote no predictions.csv",
+                "error": failure + " (after one repair retry)",
             }
         try:
             score, valid, clipped = self._score_predictions(

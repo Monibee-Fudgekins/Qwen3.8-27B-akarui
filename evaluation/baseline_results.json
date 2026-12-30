@@ -1,184 +1,40 @@
 {
-  "model": "base",
-  "base_model": "Qwen/Qwen3.8-27B",
-  "base_revision": "37561816e66b5b9153b1b64c10968c18c1e6f4a0",
+  "baseline_model": "Qwen/Qwen3.8-27B",
+  "baseline_revision": "37561816e66b5b9153b1b64c10968c18c1e6f4a0",
   "benchmark": "akarui-held-out-benchmark-v1",
-  "benchmark_version": "2",
-  "measured_at": "2026-12-30T05:59:21.271819Z",
-  "status": "measured",
-  "normalized_score": 5.062584176263461,
-  "submission_validity": 0.5,
-  "sample_size": 2,
-  "regression_probes": {
-    "reasoning": 1.0,
-    "coding": 1.0,
-    "instruction_following": 1.0
-  },
-  "results": [
-    {
-      "competition_id": "adult-census-income",
-      "task_type": "tabular_classification",
-      "metric": "Accuracy",
-      "baseline_score": 0.7550206959987735,
-      "status": "error",
-      "score": null,
-      "normalized_score": null,
-      "submission_valid": null,
-      "metric_direction": "higher_is_better",
-      "error": "solution for adult-census-income exited with code 1: Traceback (most recent call last):\n  File \"/kaggle/working/Qwen3.8-27B-akarui/evaluation-data/adult-census-income/work/generated.py\", line 1, in <module>\n    X = check_array(X, accept_sparse=False, dtype=[np.float64, np.float32, np.int32, np.int64], force_all_finite=...)\n        ^^^^^^^^^^^\nNameError: name 'check_array' is not defined"
+  "configurations": {
+    "A_base_model": {
+      "code_reliability_successful_execution_rate": null,
+      "competition_performance_normalized_score": null,
+      "cross_validation_quality": null,
+      "experiment_efficiency_useful_experiments_per_gpu_hour": null,
+      "generalization_unseen_competition_score": null,
+      "rule_compliance_leakage_checks_passed": null,
+      "submission_validity_rate": null
     },
-    {
-      "competition_id": "heart-disease",
-      "task_type": "tabular_classification",
-      "metric": "Accuracy",
-      "baseline_score": 0.5276381909547738,
-      "status": "error",
-      "score": null,
-      "normalized_score": null,
-      "submission_valid": false,
-      "metric_direction": "higher_is_better",
-      "error": "solution for heart-disease wrote no predictions.csv"
+    "B_fine_tuned": {
+      "code_reliability_successful_execution_rate": null,
+      "competition_performance_normalized_score": null,
+      "cross_validation_quality": null,
+      "experiment_efficiency_useful_experiments_per_gpu_hour": null,
+      "generalization_unseen_competition_score": null,
+      "rule_compliance_leakage_checks_passed": null,
+      "submission_validity_rate": null
     },
-    {
-      "competition_id": "telco-churn",
-      "task_type": "tabular_classification",
-      "metric": "ROC AUC",
-      "baseline_score": 0.5,
-      "status": "error",
-      "score": null,
-      "normalized_score": null,
-      "submission_valid": null,
-      "metric_direction": "higher_is_better",
-      "error": "solution for telco-churn exited with code 1: File \"/kaggle/working/Qwen3.8-27B-akarui/evaluation-data/telco-churn/work/generated.py\", line 14\n    Potential issue: HistGradientBoostingClassifier with categorical_features: if we pass all encoded columns as categorical_features? It can treat numeric encoded as categorical, okay. But tenure, SeniorCitizen, MonthlyCharges, TotalCharges should be numeric. We can specify categorical_features = list of original categorical names after encoding? If using DataFrame with encoded columns, names same. "
-    },
-    {
-      "competition_id": "mushroom-classification",
-      "task_type": "tabular_classification",
-      "metric": "Accuracy",
-      "baseline_score": 0.5154241645244216,
-      "status": "run",
-      "score": 1.0,
-      "normalized_score": 1.940149625935162,
-      "submission_valid": true,
-      "metric_direction": "higher_is_better",
-      "reference_method": "majority",
-      "reference_note": "Majority class (edible e encoded 0, poisonous p encoded 1).",
-      "target_column": "class",
-      "target_detected": false,
-      "id_column": null,
-      "val_rows": 1556,
-      "train_rows": 6568,
-      "fold_scores": [
-        1.0
-      ],
-      "predictions_clipped": false
-    },
-    {
-      "competition_id": "california-housing",
-      "task_type": "tabular_regression",
-      "metric": "RMSLE",
-      "baseline_score": 0.5704738994637016,
-      "status": "error",
-      "score": null,
-      "normalized_score": null,
-      "submission_valid": null,
-      "metric_direction": "lower_is_better",
-      "error": "solution for california-housing exited with code 1: File \"/kaggle/working/Qwen3.8-27B-akarui/evaluation-data/california-housing/work/generated.py\", line 3\n    We need predict median_house_value for val rows. Metric rmsle: root mean squared log error. Need optimize predictions under rmsle. Target positive? median_house_value in California housing dataset min 14999? likely positive. We can model log target, predict log, exponentiate. But metric rmsle = sqrt(mean((log(y)-log(yhat))^2)). If we fit MSE on log(y), predictions are conditional mean of lo"
-    },
-    {
-      "competition_id": "diamonds",
-      "task_type": "tabular_regression",
-      "metric": "RMSLE",
-      "baseline_score": 1.0107295396747196,
-      "status": "error",
-      "score": null,
-      "normalized_score": null,
-      "submission_valid": null,
-      "metric_direction": "lower_is_better",
-      "error": "solution for diamonds exited with code 1: File \"/kaggle/working/Qwen3.8-27B-akarui/evaluation-data/diamonds/work/generated.py\", line 5\n    Data 43k train, 10.9k val. Need quick. Use sklearn. Could use HistGradientBoostingRegressor? Available in sklearn. It can handle categoricals? We can encode. Or GradientBoosting? HistGBR fast. Need maybe tune? We can do simple pipeline.\n          ^\nSyntaxError: invalid decimal literal"
-    },
-    {
-      "competition_id": "abalone",
-      "task_type": "tabular_regression",
-      "metric": "RMSE",
-      "baseline_score": 3.389698877412589,
-      "status": "error",
-      "score": null,
-      "normalized_score": null,
-      "submission_valid": false,
-      "metric_direction": "lower_is_better",
-      "error": "solution for abalone wrote no predictions.csv"
-    },
-    {
-      "competition_id": "wine-quality",
-      "task_type": "tabular_regression",
-      "metric": "RMSE",
-      "baseline_score": 0.8419165810291211,
-      "status": "error",
-      "score": null,
-      "normalized_score": null,
-      "submission_valid": null,
-      "metric_direction": "lower_is_better",
-      "error": "solution for wine-quality exited with code 1: File \"/kaggle/working/Qwen3.8-27B-akarui/evaluation-data/wine-quality/work/generated.py\", line 19\n    X['density_alcohol'] = X['density'] - X['alcohol']? not meaningful.\n                                                      ^\nSyntaxError: invalid syntax"
-    },
-    {
-      "competition_id": "sms-spam",
-      "task_type": "nlp",
-      "metric": "F1",
-      "baseline_score": 0.7176470588235295,
-      "status": "error",
-      "score": null,
-      "normalized_score": null,
-      "submission_valid": null,
-      "metric_direction": "higher_is_better",
-      "error": "solution for sms-spam exited with code 1: File \"/kaggle/working/Qwen3.8-27B-akarui/evaluation-data/sms-spam/work/generated.py\", line 13\n    Let's inspect likely file format. It might be from some benchmark generated with columns v1, v2, and three empty string columns. If generated by pandas to_csv from DataFrame with columns ['v1','v2','','','']? Then text with commas would be quoted if pandas wrote it. Sample not quoted because no commas. If text contains commas, pandas would quote entire field. So pandas read_csv handles. If no header"
-    },
-    {
-      "competition_id": "bike-sharing",
-      "task_type": "time_series",
-      "metric": "RMSLE",
-      "baseline_score": 1.403821023299261,
-      "status": "error",
-      "score": null,
-      "normalized_score": null,
-      "submission_valid": null,
-      "metric_direction": "lower_is_better",
-      "error": "solution for bike-sharing exited with code 1: File \"/kaggle/working/Qwen3.8-27B-akarui/evaluation-data/bike-sharing/work/generated.py\", line 5\n    We need design model. Bike sharing hourly counts. Features include casual, registered? Wait schema includes casual and registered in train and val? It says val.csv has same columns except cnt. It includes casual and registered? In original bike sharing dataset, target cnt = casual + registered. If val includes casual and registered, prediction trivial: cnt = casual + registered. But is that allow"
-    },
-    {
-      "competition_id": "mnist",
-      "task_type": "computer_vision",
-      "metric": "Accuracy",
-      "baseline_score": 0.11080677290836653,
-      "status": "run",
-      "score": 0.9069555112881806,
-      "normalized_score": 8.18501872659176,
-      "submission_valid": true,
-      "metric_direction": "higher_is_better",
-      "reference_method": "majority",
-      "reference_note": "Majority digit class (mnist_train.csv has no id column; val rows are identified by row position).",
-      "target_column": "label",
-      "target_detected": false,
-      "id_column": null,
-      "val_rows": 12048,
-      "train_rows": 47952,
-      "fold_scores": [
-        0.9069555112881806
-      ],
-      "predictions_clipped": false
-    },
-    {
-      "competition_id": "heart-failure",
-      "task_type": "tabular_classification",
-      "metric": "Accuracy",
-      "baseline_score": 0.5346534653465347,
-      "status": "error",
-      "score": null,
-      "normalized_score": null,
-      "submission_valid": null,
-      "metric_direction": "higher_is_better",
-      "error": "solution for heart-failure exited with code 1: File \"/kaggle/working/Qwen3.8-27B-akarui/evaluation-data/heart-failure/work/generated.py\", line 5\n    Let's analyze dataset characteristics. 716 rows. Target likely imbalanced? HeartDisease maybe 181 positive? In original 918 rows, 181 positive (19.7%). Local 716 maybe ~143 positive. Accuracy baseline negative ~0.80. Need good.\n       ^\nSyntaxError: unterminated string literal (detected at line 5)"
+    "C_fine_tuned_with_tools": {
+      "code_reliability_successful_execution_rate": null,
+      "competition_performance_normalized_score": null,
+      "cross_validation_quality": null,
+      "experiment_efficiency_useful_experiments_per_gpu_hour": null,
+      "generalization_unseen_competition_score": null,
+      "rule_compliance_leakage_checks_passed": null,
+      "submission_validity_rate": null
     }
-  ],
-  "note": "Base-model benchmark score, measured by scripts/evaluate.py on the pinned base model. The first promotion must beat this score by at least configs/evaluation.yaml promotion_gates.min_normalized_score_improvement; until this file is measured, no promotion can pass."
+  },
+  "measured_at": null,
+  "note": "Reset to not_measured on 2026-12-30 (user-approved): the first recorded baseline rested on only 2 of 12 tasks after code-extraction failures zeroed the other ten, so it is being re-measured in full. Every measured field is null until the benchmark has actually run against the pinned base model. Do not cite any score from this file.",
+  "regression": {
+    "base_capability_retention": null
+  },
+  "status": "not_measured"
 }
