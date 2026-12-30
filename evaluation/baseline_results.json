@@ -1,40 +1,284 @@
 {
-  "baseline_model": "Qwen/Qwen3.8-27B",
-  "baseline_revision": "37561816e66b5b9153b1b64c10968c18c1e6f4a0",
+  "model": "base",
+  "base_model": "Qwen/Qwen3.8-27B",
+  "base_revision": "37561816e66b5b9153b1b64c10968c18c1e6f4a0",
   "benchmark": "akarui-held-out-benchmark-v1",
-  "configurations": {
-    "A_base_model": {
-      "code_reliability_successful_execution_rate": null,
-      "competition_performance_normalized_score": null,
-      "cross_validation_quality": null,
-      "experiment_efficiency_useful_experiments_per_gpu_hour": null,
-      "generalization_unseen_competition_score": null,
-      "rule_compliance_leakage_checks_passed": null,
-      "submission_validity_rate": null
+  "benchmark_version": "2",
+  "measured_at": "2026-12-30T23:30:36.893780Z",
+  "status": "measured",
+  "normalized_score": 30.573817072615242,
+  "submission_validity": 1.0,
+  "sample_size": 12,
+  "regression_probes": {
+    "reasoning": 0.8,
+    "coding": 1.0,
+    "instruction_following": 1.0
+  },
+  "results": [
+    {
+      "competition_id": "adult-census-income",
+      "task_type": "tabular_classification",
+      "metric": "Accuracy",
+      "baseline_score": 0.7550206959987735,
+      "status": "run",
+      "score": 0.8680055189330063,
+      "normalized_score": 1.1496446700507614,
+      "submission_valid": true,
+      "metric_direction": "higher_is_better",
+      "reference_method": "majority",
+      "reference_note": "Majority income class (<=50K encoded 0, >50K encoded 1).",
+      "target_column": "income",
+      "target_detected": false,
+      "id_column": null,
+      "val_rows": 6523,
+      "train_rows": 26038,
+      "fold_scores": [
+        0.8680055189330063
+      ],
+      "predictions_clipped": false
     },
-    "B_fine_tuned": {
-      "code_reliability_successful_execution_rate": null,
-      "competition_performance_normalized_score": null,
-      "cross_validation_quality": null,
-      "experiment_efficiency_useful_experiments_per_gpu_hour": null,
-      "generalization_unseen_competition_score": null,
-      "rule_compliance_leakage_checks_passed": null,
-      "submission_validity_rate": null
+    {
+      "competition_id": "heart-disease",
+      "task_type": "tabular_classification",
+      "metric": "Accuracy",
+      "baseline_score": 0.5276381909547738,
+      "status": "run",
+      "score": 1.0,
+      "normalized_score": 1.8952380952380954,
+      "submission_valid": true,
+      "metric_direction": "higher_is_better",
+      "reference_method": "majority",
+      "reference_note": "Majority heart-disease class.",
+      "target_column": "target",
+      "target_detected": false,
+      "id_column": null,
+      "val_rows": 199,
+      "train_rows": 826,
+      "fold_scores": [
+        1.0
+      ],
+      "predictions_clipped": false
     },
-    "C_fine_tuned_with_tools": {
-      "code_reliability_successful_execution_rate": null,
-      "competition_performance_normalized_score": null,
-      "cross_validation_quality": null,
-      "experiment_efficiency_useful_experiments_per_gpu_hour": null,
-      "generalization_unseen_competition_score": null,
-      "rule_compliance_leakage_checks_passed": null,
-      "submission_validity_rate": null
+    {
+      "competition_id": "telco-churn",
+      "task_type": "tabular_classification",
+      "metric": "ROC AUC",
+      "baseline_score": 0.5,
+      "status": "run",
+      "score": 0.5,
+      "normalized_score": 1.0,
+      "submission_valid": true,
+      "metric_direction": "higher_is_better",
+      "reference_method": "constant_half",
+      "reference_note": "Constant predicted probability 0.5, i.e. ROC AUC 0.5 by construction (Churn No encoded 0, Yes 1); predictions must be probabilities.",
+      "target_column": "Churn",
+      "target_detected": false,
+      "id_column": "customerID",
+      "val_rows": 1381,
+      "train_rows": 5662,
+      "fold_scores": [
+        0.5
+      ],
+      "predictions_clipped": false
+    },
+    {
+      "competition_id": "mushroom-classification",
+      "task_type": "tabular_classification",
+      "metric": "Accuracy",
+      "baseline_score": 0.5154241645244216,
+      "status": "run",
+      "score": 1.0,
+      "normalized_score": 1.940149625935162,
+      "submission_valid": true,
+      "metric_direction": "higher_is_better",
+      "reference_method": "majority",
+      "reference_note": "Majority class (edible e encoded 0, poisonous p encoded 1).",
+      "target_column": "class",
+      "target_detected": false,
+      "id_column": null,
+      "val_rows": 1556,
+      "train_rows": 6568,
+      "fold_scores": [
+        1.0
+      ],
+      "predictions_clipped": false
+    },
+    {
+      "competition_id": "california-housing",
+      "task_type": "tabular_regression",
+      "metric": "RMSLE",
+      "baseline_score": 0.5704738994637016,
+      "status": "run",
+      "score": 0.22106007197482463,
+      "normalized_score": 2.5806283982784097,
+      "submission_valid": true,
+      "metric_direction": "lower_is_better",
+      "reference_method": "median",
+      "reference_note": "Median median_house_value of the local train part.",
+      "target_column": "median_house_value",
+      "target_detected": false,
+      "id_column": null,
+      "val_rows": 4179,
+      "train_rows": 16461,
+      "fold_scores": [
+        0.22106007197482463
+      ],
+      "predictions_clipped": false
+    },
+    {
+      "competition_id": "diamonds",
+      "task_type": "tabular_regression",
+      "metric": "RMSLE",
+      "baseline_score": 1.0107295396747196,
+      "status": "run",
+      "score": 0.10369735750635448,
+      "normalized_score": 9.746917028360949,
+      "submission_valid": true,
+      "metric_direction": "lower_is_better",
+      "reference_method": "median",
+      "reference_note": "Median price of the local train part. The first CSV column is an unnamed row index.",
+      "target_column": "price",
+      "target_detected": false,
+      "id_column": null,
+      "val_rows": 10895,
+      "train_rows": 43045,
+      "fold_scores": [
+        0.10369735750635448
+      ],
+      "predictions_clipped": false
+    },
+    {
+      "competition_id": "abalone",
+      "task_type": "tabular_regression",
+      "metric": "RMSE",
+      "baseline_score": 3.389698877412589,
+      "status": "run",
+      "score": 2.2277425046327166,
+      "normalized_score": 1.5215846851076902,
+      "submission_valid": true,
+      "metric_direction": "lower_is_better",
+      "reference_method": "median",
+      "reference_note": "Median Rings of the local train part.",
+      "target_column": "Rings",
+      "target_detected": false,
+      "id_column": null,
+      "val_rows": 855,
+      "train_rows": 3322,
+      "fold_scores": [
+        2.2277425046327166
+      ],
+      "predictions_clipped": false
+    },
+    {
+      "competition_id": "wine-quality",
+      "task_type": "tabular_regression",
+      "metric": "RMSE",
+      "baseline_score": 0.8419165810291211,
+      "status": "run",
+      "score": 0.5431757017675527,
+      "normalized_score": 1.5499894017523854,
+      "submission_valid": true,
+      "metric_direction": "lower_is_better",
+      "reference_method": "median",
+      "reference_note": "Median quality of the local train part.",
+      "target_column": "quality",
+      "target_detected": false,
+      "id_column": null,
+      "val_rows": 340,
+      "train_rows": 1259,
+      "fold_scores": [
+        0.5431757017675527
+      ],
+      "predictions_clipped": false
+    },
+    {
+      "competition_id": "sms-spam",
+      "task_type": "nlp",
+      "metric": "F1",
+      "baseline_score": 0.7176470588235295,
+      "status": "run",
+      "score": 0.935483870967742,
+      "normalized_score": 1.3035430988894763,
+      "submission_valid": true,
+      "metric_direction": "higher_is_better",
+      "reference_method": "keyword_rule",
+      "reference_note": "Predict 1 (spam) when the message text (v2 column) contains any of a fixed spam-word list, else 0 (ham).",
+      "target_column": "v1",
+      "target_detected": false,
+      "id_column": null,
+      "val_rows": 1103,
+      "train_rows": 4469,
+      "fold_scores": [
+        0.935483870967742
+      ],
+      "predictions_clipped": false
+    },
+    {
+      "competition_id": "bike-sharing",
+      "task_type": "time_series",
+      "metric": "RMSLE",
+      "baseline_score": 1.403821023299261,
+      "status": "run",
+      "score": 0.004205231043426538,
+      "normalized_score": 333.82732335091606,
+      "submission_valid": true,
+      "metric_direction": "lower_is_better",
+      "reference_method": "median",
+      "reference_note": "Median cnt of the local train part. Chronological split: last 20% of rows is val. The casual/registered columns sum to cnt; the reference ignores them.",
+      "target_column": "cnt",
+      "target_detected": false,
+      "id_column": "instant",
+      "val_rows": 3476,
+      "train_rows": 13903,
+      "fold_scores": [
+        0.004205231043426538
+      ],
+      "predictions_clipped": false
+    },
+    {
+      "competition_id": "mnist",
+      "task_type": "computer_vision",
+      "metric": "Accuracy",
+      "baseline_score": 0.11080677290836653,
+      "status": "run",
+      "score": 0.9644754316069057,
+      "normalized_score": 8.704119850187267,
+      "submission_valid": true,
+      "metric_direction": "higher_is_better",
+      "reference_method": "majority",
+      "reference_note": "Majority digit class (mnist_train.csv has no id column; val rows are identified by row position).",
+      "target_column": "label",
+      "target_detected": false,
+      "id_column": null,
+      "val_rows": 12048,
+      "train_rows": 47952,
+      "fold_scores": [
+        0.9644754316069057
+      ],
+      "predictions_clipped": false
+    },
+    {
+      "competition_id": "heart-failure",
+      "task_type": "tabular_classification",
+      "metric": "Accuracy",
+      "baseline_score": 0.5346534653465347,
+      "status": "run",
+      "score": 0.8910891089108911,
+      "normalized_score": 1.6666666666666665,
+      "submission_valid": true,
+      "metric_direction": "higher_is_better",
+      "reference_method": "majority",
+      "reference_note": "Majority HeartDisease class.",
+      "target_column": "HeartDisease",
+      "target_detected": false,
+      "id_column": null,
+      "val_rows": 202,
+      "train_rows": 716,
+      "fold_scores": [
+        0.8910891089108911
+      ],
+      "predictions_clipped": false
     }
-  },
-  "measured_at": null,
-  "note": "Reset to not_measured on 2026-12-30 (user-approved): the first recorded baseline rested on only 2 of 12 tasks after code-extraction failures zeroed the other ten, so it is being re-measured in full. Every measured field is null until the benchmark has actually run against the pinned base model. Do not cite any score from this file.",
-  "regression": {
-    "base_capability_retention": null
-  },
-  "status": "not_measured"
+  ],
+  "note": "Base-model benchmark score, measured by scripts/evaluate.py on the pinned base model. The first promotion must beat this score by at least configs/evaluation.yaml promotion_gates.min_normalized_score_improvement; until this file is measured, no promotion can pass."
 }
